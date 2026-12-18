@@ -96,6 +96,34 @@ const defaultSpellcheckState = {
 	personalDictionary: [] as string[],
 };
 
+type UpdaterContext = 'user' | 'background' | 'focus';
+
+type UpdaterEvent =
+	| {type: 'checking'; context: UpdaterContext}
+	| {type: 'available'; context: UpdaterContext; version?: string | null; downloadUrl?: string; sha256?: string | null}
+	| {type: 'not-available'; context: UpdaterContext}
+	| {type: 'error'; context: UpdaterContext; message: string};
+
+interface UpdateCheckResult {
+	currentVersion: string;
+	latestVersion: string | null;
+	updateAvailable: boolean;
+	releaseUrl: string | null;
+	downloadUrl: string | null;
+}
+
+const updaterListeners = new Set<(event: UpdaterEvent) => void>();
+
+function emitUpdaterEvent(event: UpdaterEvent): void {
+	for (const cb of updaterListeners) {
+		try {
+			cb(event);
+		} catch {
+			// ignore listener errors
+		}
+	}
+}
+
 const api = {
 	platform,
 	buildChannel: 'stable' as const,
@@ -103,6 +131,8 @@ const api = {
 	offlineBuild: false,
 
 	getDesktopInfo: () => invoke('get_desktop_info'),
+	getAppVersion: () => invoke<string>('get_current_version'),
+	checkForUpdates: (force = true) => invoke<UpdateCheckResult>('check_for_updates', {force}),
 	getGpuInfo: async () => ({auxAttributes: {}, featureStatus: {}, gpuDevice: [], devices: []}),
 
 	getDesktopWindowBehaviorSettings: async () => ({...defaultWindowBehavior}),
@@ -148,8 +178,37 @@ const api = {
 		disableModuleUpdates: Boolean(opts?.disabled),
 	}),
 
-	onUpdaterEvent: noopUnsubscribe,
-	updaterCheck: async () => {},
+	onUpdaterEvent: (callback: (event: UpdaterEvent) => void): Unsubscribe => {
+		updaterListeners.add(callback);
+		return () => {
+			updaterListeners.delete(callback);
+		};
+	},
+	updaterCheck: async (context: UpdaterContext = 'background') => {
+		emitUpdaterEvent({type: 'checking', context});
+		try {
+			const result = await invoke<UpdateCheckResult>('check_for_updates', {
+				force: context === 'user',
+			});
+			if (result.updateAvailable) {
+				emitUpdaterEvent({
+					type: 'available',
+					context,
+					version: result.latestVersion,
+					downloadUrl: result.downloadUrl ?? result.releaseUrl ?? undefined,
+					sha256: null,
+				});
+			} else {
+				emitUpdaterEvent({type: 'not-available', context});
+			}
+		} catch (error) {
+			emitUpdaterEvent({
+				type: 'error',
+				context,
+				message: error instanceof Error ? error.message : String(error),
+			});
+		}
+	},
 
 	// Window controls
 	windowMinimize: () => {
@@ -177,7 +236,7 @@ const api = {
 	downloadReveal: () => {},
 	downloadDismiss: () => {},
 	downloadsClear: () => {},
-	downloadFile: async () => ({ok: false}),
+	downloadFile: async () => ({success: false, error: 'Use external browser download'}),
 
 	// Popouts
 	popoutSetAlwaysOnTop: async () => false,

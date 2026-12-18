@@ -1,5 +1,6 @@
 mod native_audio;
 mod screen_capture;
+mod updater;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -385,26 +386,82 @@ fn store_storage_set_marker(state: State<'_, AppStoreState>, key: String, value:
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct ChromiumRuntimeInfo {
+    enable_features: Vec<String>,
+    disable_features: Vec<String>,
+    switches: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct DesktopInfo {
-    platform: &'static str,
+    version: String,
+    channel: &'static str,
     arch: &'static str,
+    hardware_arch: &'static str,
+    running_under_rosetta: bool,
+    os: &'static str,
+    os_version: &'static str,
+    electron_version: &'static str,
+    chrome_version: &'static str,
+    node_version: &'static str,
+    wayland_session: bool,
+    portable: bool,
+    flatpak: bool,
+    flatpak_app_id: Option<&'static str>,
+    shell_updates: &'static str,
+    chromium_runtime: ChromiumRuntimeInfo,
+    platform: &'static str,
     app_version: String,
     build_channel: &'static str,
     runtime: &'static str,
 }
 
+fn normalized_arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        "x86" => "x86",
+        other => other,
+    }
+}
+
 #[tauri::command]
 fn get_desktop_info(app: tauri::AppHandle) -> DesktopInfo {
+    let version = app.package_info().version.to_string();
+    let platform = if cfg!(target_os = "windows") {
+        "win32"
+    } else if cfg!(target_os = "macos") {
+        "darwin"
+    } else {
+        "linux"
+    };
+    let arch = normalized_arch();
+    let wayland_session = cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some();
+
     DesktopInfo {
-        platform: if cfg!(target_os = "windows") {
-            "win32"
-        } else if cfg!(target_os = "macos") {
-            "darwin"
-        } else {
-            "linux"
+        version: version.clone(),
+        channel: "stable",
+        arch,
+        hardware_arch: arch,
+        running_under_rosetta: false,
+        os: platform,
+        os_version: "",
+        electron_version: "",
+        chrome_version: "",
+        node_version: "",
+        wayland_session,
+        portable: false,
+        flatpak: false,
+        flatpak_app_id: None,
+        shell_updates: "download",
+        chromium_runtime: ChromiumRuntimeInfo {
+            enable_features: Vec::new(),
+            disable_features: Vec::new(),
+            switches: Vec::new(),
         },
-        arch: std::env::consts::ARCH,
-        app_version: app.package_info().version.to_string(),
+        platform,
+        app_version: version,
         build_channel: "stable",
         runtime: "tauri",
     }
@@ -1124,6 +1181,21 @@ fn build_tray_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&MenuItem::with_id(
         app,
+        "check-for-updates",
+        tray_str(&strings, "desktop.tray.checkForUpdates", "Check for Updates"),
+        true,
+        None::<&str>,
+    )?)?;
+    menu.append(&MenuItem::with_id(
+        app,
+        "version-info",
+        format!("Fluxer v{}", app.package_info().version),
+        false,
+        None::<&str>,
+    )?)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&MenuItem::with_id(
+        app,
         "restart",
         tray_str(&strings, "desktop.tray.restart", "Restart Fluxer"),
         true,
@@ -1250,6 +1322,8 @@ pub fn run() {
         }))
         .invoke_handler(tauri::generate_handler![
             get_desktop_info,
+            updater::get_current_version,
+            updater::check_for_updates,
             window_minimize,
             window_maximize,
             window_close,
@@ -1300,6 +1374,7 @@ pub fn run() {
             app.manage(AppStoreState::load(store_path));
             app.manage(HandoffState::default());
             app.manage(TrayMenuState::default());
+            app.manage(updater::UpdaterState::default());
             app.manage(screen_capture::ScreenCaptureState::default());
             // Build main window programmatically so we can inject the window.electron bridge
             // before any page scripts execute, without needing a separate preload process.
@@ -1366,10 +1441,11 @@ pub fn run() {
             // Full desktop tray matching Fluxer Desktop
             let menu = build_tray_menu(app.handle())?;
 
+            let tray_tooltip = format!("Fluxer v{}", app.package_info().version);
             let _tray = TrayIconBuilder::with_id("main-tray")
                 .icon(app.default_window_icon().cloned().expect("default icon"))
                 .menu(&menu)
-                .tooltip("Fluxer")
+                .tooltip(&tray_tooltip)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show-toggle" => {
@@ -1430,6 +1506,15 @@ pub fn run() {
                             let _ = window.emit(
                                 "fluxer://tray-action",
                                 serde_json::json!({ "action": "toggle-custom-css" }),
+                            );
+                        }
+                    }
+                    "check-for-updates" => {
+                        focus_main_window(app);
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.emit(
+                                "fluxer://tray-action",
+                                serde_json::json!({ "action": "check-for-updates" }),
                             );
                         }
                     }
