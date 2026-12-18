@@ -162,7 +162,9 @@ jobs:
             libssl-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
-            patchelf
+            patchelf \
+            rpm \
+            xdg-utils
 
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
@@ -217,6 +219,7 @@ jobs:
         env:
           FLUXER_GITHUB_REPO: ${{ github.repository }}
           APPIMAGE_EXTRACT_AND_RUN: '1'
+          NO_STRIP: 'true'
         run: pnpm --filter fluxer_tauri build
 
       - name: Collect release installers (Windows)
@@ -246,8 +249,10 @@ jobs:
 
   publish_release:
     name: Publish GitHub Release
+    if: ${{ !cancelled() && needs.meta.result == 'success' && needs.build_frontend.result == 'success' && (needs.build_tauri.result == 'success' || needs.build_tauri.result == 'failure') }}
     needs:
       - meta
+      - build_frontend
       - build_tauri
     runs-on: ubuntu-24.04
     timeout-minutes: 15
