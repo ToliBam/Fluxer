@@ -1,0 +1,292 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Release Tauri Desktop
+
+on:
+  push:
+    tags:
+      - 'tauri-v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (e.g. 0.1.1). Defaults to version in fluxer_tauri/src-tauri/tauri.conf.json.
+        required: false
+        default: ''
+        type: string
+      prerelease:
+        description: Mark GitHub Release as prerelease
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-tauri-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  meta:
+    name: Resolve release metadata
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      prerelease: ${{ steps.resolve.outputs.prerelease }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Resolve version and tag
+        id: resolve
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "${REF_TYPE}" == "tag" ]]; then
+            tag="${REF_NAME}"
+            version="${tag#tauri-v}"
+            version="${version#v}"
+          else
+            raw="${INPUT_VERSION#tauri-v}"
+            raw="${raw#v}"
+            if [[ -n "${raw}" ]]; then
+              version="${raw}"
+            else
+              version="$(node -e "console.log(JSON.parse(require('fs').readFileSync('fluxer_tauri/src-tauri/tauri.conf.json','utf8')).version)")"
+            fi
+            tag="tauri-v${version}"
+          fi
+
+          if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid semver version: ${version}" >&2
+            exit 1
+          fi
+
+          prerelease="false"
+          if [[ "${INPUT_PRERELEASE}" == "true" || "${version}" == *-* ]]; then
+            prerelease="true"
+          fi
+
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+          echo "prerelease=${prerelease}" >> "${GITHUB_OUTPUT}"
+
+  build_frontend:
+    name: Build fluxer_app renderer
+    needs:
+      - meta
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Set up Rust toolchain (WASM)
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: '1.100.1'
+          targets: wasm32-unknown-unknown
+
+      - name: Install Clang/LLVM for WASM dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang llvm lld
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26'
+          cache: 'pnpm'
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile --filter fluxer_app...
+
+      - name: Build desktop renderer bundle
+        env:
+          BUILD_CHANNEL: stable
+          NODE_ENV: production
+        run: pnpm --filter fluxer_app build:desktop
+
+      - name: Upload fluxer_app dist
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fluxer-app-dist-${{ github.sha }}
+          path: fluxer_app/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  build_tauri:
+    name: Build Tauri (${{ matrix.platform }})
+    needs:
+      - meta
+      - build_frontend
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            os: windows-latest
+          - platform: linux
+            os: ubuntu-24.04
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: '1.100.1'
+
+      - name: Install Linux Tauri dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26'
+          cache: 'pnpm'
+
+      - name: Cache Cargo registry and target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: tauri-${{ matrix.platform }}-${{ hashFiles('Cargo.lock', 'fluxer_tauri/src-tauri/Cargo.toml') }}
+          restore-keys: |
+            tauri-${{ matrix.platform }}-
+
+      - name: Install Tauri workspace dependencies
+        run: pnpm install --frozen-lockfile --filter fluxer_tauri...
+
+      - name: Download fluxer_app dist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: fluxer-app-dist-${{ github.sha }}
+          path: fluxer_app/dist
+
+      - name: Set Tauri release version
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          node <<'EOF'
+          const fs = require('fs');
+          const v = process.env.RELEASE_VERSION;
+
+          for (const p of ['fluxer_tauri/package.json', 'fluxer_tauri/src-tauri/tauri.conf.json']) {
+            const json = JSON.parse(fs.readFileSync(p, 'utf8'));
+            json.version = v;
+            fs.writeFileSync(p, JSON.stringify(json, null, 2) + '\n');
+          }
+
+          const cargoPath = 'fluxer_tauri/src-tauri/Cargo.toml';
+          const cargo = fs.readFileSync(cargoPath, 'utf8').replace(/^version = ".*"$/m, `version = "${v}"`);
+          fs.writeFileSync(cargoPath, cargo);
+          EOF
+
+      - name: Build Tauri bundle
+        env:
+          FLUXER_GITHUB_REPO: ${{ github.repository }}
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: pnpm --filter fluxer_tauri build
+
+      - name: Collect release installers (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release-assets | Out-Null
+          Get-ChildItem -Path target/release/bundle -Recurse -File -Include *.exe,*.msi |
+            Copy-Item -Destination release-assets/
+          Get-ChildItem release-assets
+
+      - name: Collect release installers (Linux)
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          find target/release/bundle -type f \( -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \) -exec cp -v {} release-assets/ \;
+          ls -la release-assets
+
+      - name: Upload platform release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tauri-bundle-${{ matrix.platform }}-${{ github.sha }}
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish_release:
+    name: Publish GitHub Release
+    needs:
+      - meta
+      - build_tauri
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download release installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: tauri-bundle-*-${{ github.sha }}
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        working-directory: release-assets
+        run: sha256sum * > SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.meta.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.meta.outputs.version }}
+          IS_PRERELEASE: ${{ needs.meta.outputs.prerelease }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" release-assets/* --clobber
+          else
+            args=(
+              release create "${RELEASE_TAG}"
+              release-assets/*
+              --target "${TARGET_SHA}"
+              --title "Fluxer Tauri v${RELEASE_VERSION}"
+              --generate-notes
+            )
+            if [[ "${IS_PRERELEASE}" == "true" ]]; then
+              args+=(--prerelease)
+            fi
+            gh "${args[@]}"
+          fi
