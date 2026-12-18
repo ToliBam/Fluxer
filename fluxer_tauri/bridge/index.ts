@@ -46,6 +46,13 @@ const platform = detectPlatform();
 
 const authTokensByOrigin = new Map<string, string>();
 let lastKnownAuthToken: string | null = null;
+const capturedLocalStorage: Storage | null = (() => {
+	try {
+		return typeof window !== 'undefined' ? window.localStorage : null;
+	} catch {
+		return null;
+	}
+})();
 const displayMediaListeners = new Set<
 	(requestId: string, info: {audioRequested: boolean; videoRequested: boolean; supportsLoopbackAudio: boolean}) => void
 >();
@@ -102,7 +109,8 @@ function cacheStorageToken(key: string, value: string | null | undefined): void 
 function resolveFallbackToken(): string | null {
 	if (lastKnownAuthToken) return lastKnownAuthToken;
 	try {
-		const fromLocal = parseTokenValue(localStorage.getItem('token'));
+		const storage = capturedLocalStorage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+		const fromLocal = parseTokenValue(storage?.getItem('token'));
 		if (fromLocal) {
 			lastKnownAuthToken = fromLocal;
 			return fromLocal;
