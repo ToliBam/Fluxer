@@ -715,14 +715,18 @@ Object.defineProperty(window, 'electron', {
 		body: string;
 	}
 
-	function isFluxerApiPath(pathname: string): boolean {
-		return pathname.startsWith('/api/') || /^\/v\d+\//.test(pathname);
+	function isFluxerApiPath(url: URL): boolean {
+		return (
+			authTokensByOrigin.has(url.origin) ||
+			url.pathname.includes('/api/') ||
+			/(?:^|\/)v\d+\//.test(url.pathname)
+		);
 	}
 
 	function attachFluxerAuthHeaders(url: string, headers: Record<string, string>): void {
 		try {
 			const parsed = new URL(url, window.location.href);
-			if (!isFluxerApiPath(parsed.pathname)) return;
+			if (!isFluxerApiPath(parsed)) return;
 			const hasAuth = Object.keys(headers).some((k) => k.toLowerCase() === 'authorization');
 			if (!hasAuth) {
 				const token = authTokensByOrigin.get(parsed.origin) ?? resolveFallbackToken();
