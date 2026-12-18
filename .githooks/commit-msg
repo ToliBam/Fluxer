@@ -1,0 +1,5 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Validates commit messages locally before commits are created.
+
+node fluxer_tauri/scripts/validate-commits.mjs --msg-file "$1"

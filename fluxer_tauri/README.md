@@ -4,35 +4,36 @@
 
 - Использует системный WebView2 (Windows) / WKWebView (macOS) / WebKit2GTK (Linux) без дублирования Chromium и Node.js.
 - `tauri-plugin-single-instance` предотвращает запуск дублирующих процессов.
-- Минимизация в системный трей при закрытии окна для мгновенного возврата без перезапуска WebView.
-- Мост `window.electron` ([bridge/index.ts](./bridge/index.ts)) инжектится через `initialization_script` до загрузки скриптов страницы, поэтому `fluxer_app` работает без правки фронтенда.
+- Минимизация в системный трей с выгрузкой памяти WebView2 в фоне.
+- Мост `window.electron` ([bridge/index.ts](./bridge/index.ts)) инжектится через `initialization_script`, поэтому `fluxer_app` работает без модификации фронтенда.
+- Аппаратный захват экрана/окон (Windows.Graphics.Capture + D3D11 NV12) и звука (WASAPI Process Loopback).
+- Встроенное самообновление через **GitHub Releases** с поддержкой каналов **Стабильный (`release`)** и **Тестовый (`dev`)**, включая обновление портативной версии (`1 exe`) «на месте».
 
-## Получение обновлений основного проекта (`upstream`)
+> Полные правила оформления коммитов, работы с ветками `dev` / `release`, автоверсионирования и чек-лист тестирования описаны в [../AGENTS.md](../AGENTS.md).
 
-Изменения изолированы в `fluxer_tauri/` (и двух строках подключения в `Cargo.toml` и `pnpm-workspace.yaml`):
+## Ветки и релизы (GitHub Actions CI)
 
-```bash
-git fetch upstream
-git rebase upstream/main
-```
+- **`dev`** — ветка разработки. Каждый пуш проверяет формат коммитов, автоматически вычисляет SemVer (`feat` → minor, `fix` → patch, `!:` → major), формирует Changelog и выпускает **GitHub Pre-release** `tauri-vX.Y.Z-dev.<N>`.
+- **`release`** — стабильная ветка. Обновляется через Pull Request из `dev` → `release` и выпускает финальный **GitHub Release** `tauri-vX.Y.Z` без меток.
+- В каждом релизе собираются как установщики (`.exe`, `.msi`, `.deb`, `.rpm`), так и **портативные однофайловые сборки**:
+  - Windows: `Fluxer_<version>_windows_x64_portable.exe` (`1 exe`)
+  - Linux: `Fluxer_<version>_linux_amd64_portable.AppImage` (`1 файл`)
 
-## Сборка и запуск
+## Локальная сборка и запуск
 
-1. Собрать мост `window.electron`:
+1. Собрать фронтенд `fluxer_app` (один раз или после обновления `upstream`):
+   ```bash
+   pnpm --filter fluxer_tauri build:renderer
+   ```
+2. Собрать мост `window.electron`:
    ```bash
    pnpm --filter fluxer_tauri build:bridge
    ```
-2. Запустить десктопный клиент (по умолчанию загружает `https://web.fluxer.app` с инжектом моста):
+3. Запустить в режиме разработки:
    ```bash
-   cargo run -p fluxer-tauri
+   fluxer_tauri\run-dev.bat
    ```
-3. Собрать релизный бинарник / установщик:
+4. Собрать релизные установщики и портативный `1-exe`:
    ```bash
-   pnpm --filter fluxer_tauri build
+   fluxer_tauri\build-release.bat
    ```
-
-### Локальный бандл `fluxer_app` (опционально)
-
-Для сборки WASM-зависимостей `fluxer_app` (`libfluxwebp`) на Windows требуется `clang` с поддержкой `wasm32` (LLVM). После установки LLVM:
-1. Собрать локальный рендерер: `pnpm --filter fluxer_app build:desktop`
-2. В `fluxer_tauri/src-tauri/tauri.conf.json` указать `"frontendDist": "../../fluxer_app/dist"` и собрать с `--features local-renderer`.

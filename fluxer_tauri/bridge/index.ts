@@ -152,9 +152,24 @@ type UpdaterEvent =
 interface UpdateCheckResult {
 	currentVersion: string;
 	latestVersion: string | null;
+	channel: 'stable' | 'dev';
+	isPrerelease: boolean;
 	updateAvailable: boolean;
+	canSelfUpdate: boolean;
+	portable: boolean;
 	releaseUrl: string | null;
 	downloadUrl: string | null;
+	assetName: string | null;
+	sha256: string | null;
+	releaseNotes: string | null;
+}
+
+interface DesktopUpdateStatePayload {
+	available: boolean;
+	updating: boolean;
+	replacesShell: boolean;
+	version?: string | null;
+	channel?: string;
 }
 
 const updaterListeners = new Set<(event: UpdaterEvent) => void>();
@@ -177,7 +192,12 @@ const api = {
 
 	getDesktopInfo: () => invoke('get_desktop_info'),
 	getAppVersion: () => invoke<string>('get_current_version'),
-	checkForUpdates: (force = true) => invoke<UpdateCheckResult>('check_for_updates', {force}),
+	getUpdateChannel: () => invoke<'stable' | 'dev'>('get_update_channel'),
+	setUpdateChannel: (channel: 'stable' | 'dev') => invoke<'stable' | 'dev'>('set_update_channel', {channel}),
+	onUpdateChannelChanged: (callback: (channel: 'stable' | 'dev') => void): Unsubscribe =>
+		subscribeTauriEvent<'stable' | 'dev'>('fluxer://updater-channel-changed', callback),
+	checkForUpdates: (force = true, channel?: 'stable' | 'dev') =>
+		invoke<UpdateCheckResult>('check_for_updates', {force, channel: channel ?? null}),
 	getGpuInfo: async () => ({auxAttributes: {}, featureStatus: {}, gpuDevice: [], devices: []}),
 
 	getDesktopWindowBehaviorSettings: async () => ({...defaultWindowBehavior}),
@@ -235,15 +255,16 @@ const api = {
 			const result = await invoke<UpdateCheckResult>('check_for_updates', {
 				force: context === 'user',
 			});
-			if (result.updateAvailable) {
+			if (result.updateAvailable && !result.canSelfUpdate) {
 				emitUpdaterEvent({
 					type: 'available',
 					context,
 					version: result.latestVersion,
 					downloadUrl: result.downloadUrl ?? result.releaseUrl ?? undefined,
-					sha256: null,
+					sha256: result.sha256 ?? null,
 				});
 			} else {
+				// When canSelfUpdate is true, desktopUpdate state triggers the native 1-click "Update now" flow
 				emitUpdaterEvent({type: 'not-available', context});
 			}
 		} catch (error) {
@@ -338,8 +359,8 @@ const api = {
 	onNotificationClick: noopUnsubscribe,
 	setBadgeCount: () => {},
 	setUnreadBadge: () => {},
-	setNativeLocale: (_locale: string, strings: Record<string, string>) => {
-		void invoke('set_native_locale', {strings});
+	setNativeLocale: (locale: string, strings: Record<string, string>) => {
+		void invoke('set_native_locale', {locale, strings});
 	},
 	flashFrame: (persistent?: boolean) => {
 		void invoke('flash_frame', {persistent: Boolean(persistent)});
@@ -663,9 +684,10 @@ const api = {
 		confirmLaunch: async () => {},
 	},
 	desktopUpdate: {
-		state: async () => ({available: false, updating: false, replacesShell: false}),
-		start: async () => {},
-		onStateChanged: noopUnsubscribe,
+		state: () => invoke<DesktopUpdateStatePayload>('get_desktop_update_state'),
+		start: () => invoke<void>('apply_desktop_update'),
+		onStateChanged: (callback: (state: DesktopUpdateStatePayload) => void): Unsubscribe =>
+			subscribeTauriEvent<DesktopUpdateStatePayload>('fluxer://desktop-update-state', callback),
 	},
 
 	desktopHandoff: {
