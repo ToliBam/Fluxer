@@ -1,0 +1,29 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Fluxer",
+  "version": "0.1.0",
+  "identifier": "app.fluxer.tauri",
+  "build": {
+    "beforeDevCommand": "node scripts/build-bridge.mjs",
+    "beforeBuildCommand": "node scripts/build-bridge.mjs",
+    "frontendDist": "../../fluxer_app/dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/256x256.png",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ]
+  }
+}

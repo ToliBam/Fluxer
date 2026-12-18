@@ -1,0 +1,21 @@
+{
+	"name": "fluxer_tauri",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"description": "Lightweight Tauri 2.x desktop shell for Fluxer",
+	"license": "AGPL-3.0-or-later",
+	"scripts": {
+		"build:bridge": "node scripts/build-bridge.mjs",
+		"dev": "tauri dev",
+		"build": "tauri build",
+		"build:renderer": "node -e \"import('node:child_process').then(m=>m.execSync('pnpm --filter fluxer_app exec rspack build --mode production',{stdio:'inherit',env:{...process.env,BUILD_CHANNEL:'stable',FLUXER_DESKTOP_RENDERER:'true'}}))\""
+	},
+	"dependencies": {
+		"@tauri-apps/api": "^2.0.0"
+	},
+	"devDependencies": {
+		"@tauri-apps/cli": "^2.0.0",
+		"esbuild": "catalog:"
+	}
+}

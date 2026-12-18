@@ -1,0 +1,22 @@
+# Bridge & frontend build output
+dist/
+node_modules/
+
+# Rust / Tauri build artifacts
+target/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/WixTools/
+*.rs.bk
+*.pdb
+*.exe
+*.msi
+*.dll
+*.lib
+*.exp
+*.log
+*.tmp
+
+# Local WebView2 user data / dev caches
+*.WebView2/
+EBWebView/
