@@ -278,6 +278,7 @@ jobs:
           RELEASE_VERSION: ${{ needs.meta.outputs.version }}
           IS_PRERELEASE: ${{ needs.meta.outputs.prerelease }}
           TARGET_SHA: ${{ github.sha }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
           set -euo pipefail
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
@@ -286,10 +287,12 @@ jobs:
             args=(
               release create "${RELEASE_TAG}"
               release-assets/*
-              --target "${TARGET_SHA}"
               --title "Fluxer Tauri v${RELEASE_VERSION}"
               --generate-notes
             )
+            if [[ "${REF_TYPE}" != "tag" ]]; then
+              args+=(--target "${TARGET_SHA}")
+            fi
             if [[ "${IS_PRERELEASE}" == "true" ]]; then
               args+=(--prerelease)
             fi
