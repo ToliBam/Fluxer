@@ -76,6 +76,43 @@ function cacheAccountRecordToken(account: {record?: Record<string, unknown>} | n
 	setAuthTokenForEndpoint(webAppEndpoint, token);
 }
 
+function parseTokenValue(raw: string | null | undefined): string | null {
+	if (typeof raw !== 'string' || raw.length === 0) return null;
+	const trimmed = raw.trim();
+	if (!trimmed || trimmed === 'null' || trimmed === 'undefined') return null;
+	if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+		try {
+			const parsed = JSON.parse(trimmed);
+			return typeof parsed === 'string' && parsed.length > 0 ? parsed : null;
+		} catch {
+			return null;
+		}
+	}
+	return trimmed;
+}
+
+function cacheStorageToken(key: string, value: string | null | undefined): void {
+	if (key !== 'token' && key !== 'auth_token') return;
+	const parsed = parseTokenValue(value);
+	if (parsed) {
+		lastKnownAuthToken = parsed;
+	}
+}
+
+function resolveFallbackToken(): string | null {
+	if (lastKnownAuthToken) return lastKnownAuthToken;
+	try {
+		const fromLocal = parseTokenValue(localStorage.getItem('token'));
+		if (fromLocal) {
+			lastKnownAuthToken = fromLocal;
+			return fromLocal;
+		}
+	} catch {
+		// ignore storage access errors
+	}
+	return null;
+}
+
 const defaultWindowBehavior = {
 	minimizeToTray: true,
 	closeToTray: true,
@@ -576,18 +613,34 @@ const api = {
 			quarantineReason: null,
 			unavailableReason: null,
 		}),
-		load: (scope: string) =>
-			invoke<Array<{key: string; value: string; updatedAt: number}>>('store_storage_load', {scope}),
-		get: (scope: string, key: string) =>
-			invoke<{key: string; value: string; updatedAt: number} | null>('store_storage_get', {scope, key}),
-		set: (scope: string, key: string, value: string) =>
-			invoke<void>('store_storage_set', {scope, key, value}),
+		load: async (scope: string) => {
+			const entries = await invoke<Array<{key: string; value: string; updatedAt: number}>>('store_storage_load', {
+				scope,
+			});
+			for (const entry of entries) cacheStorageToken(entry.key, entry.value);
+			return entries;
+		},
+		get: async (scope: string, key: string) => {
+			const entry = await invoke<{key: string; value: string; updatedAt: number} | null>('store_storage_get', {
+				scope,
+				key,
+			});
+			if (entry) cacheStorageToken(entry.key, entry.value);
+			return entry;
+		},
+		set: (scope: string, key: string, value: string) => {
+			cacheStorageToken(key, value);
+			return invoke<void>('store_storage_set', {scope, key, value});
+		},
 		delete: (scope: string, key: string) => invoke<void>('store_storage_delete', {scope, key}),
 		clearAllForScope: (scope: string) => invoke<void>('store_storage_clear_scope', {scope}),
 		clearAllExcept: async () => {},
-		setMany: (writes: ReadonlyArray<{scope: string; key: string; value: string; ifAbsent?: boolean}>) =>
-			invoke<void>('store_storage_set_many', {writes}),
+		setMany: (writes: ReadonlyArray<{scope: string; key: string; value: string; ifAbsent?: boolean}>) => {
+			for (const w of writes) cacheStorageToken(w.key, w.value);
+			return invoke<void>('store_storage_set_many', {writes});
+		},
 		import: async (req: {entries: ReadonlyArray<{scope: string; key: string; value: string; updatedAt: number}>}) => {
+			for (const entry of req.entries) cacheStorageToken(entry.key, entry.value);
 			await invoke<void>('store_storage_set_many', {writes: req.entries});
 			return {imported: req.entries.length, skipped: []};
 		},
@@ -662,13 +715,17 @@ Object.defineProperty(window, 'electron', {
 		body: string;
 	}
 
+	function isFluxerApiPath(pathname: string): boolean {
+		return pathname.startsWith('/api/') || /^\/v\d+\//.test(pathname);
+	}
+
 	function attachFluxerAuthHeaders(url: string, headers: Record<string, string>): void {
 		try {
 			const parsed = new URL(url, window.location.href);
-			if (!parsed.pathname.startsWith('/api/')) return;
+			if (!isFluxerApiPath(parsed.pathname)) return;
 			const hasAuth = Object.keys(headers).some((k) => k.toLowerCase() === 'authorization');
 			if (!hasAuth) {
-				const token = authTokensByOrigin.get(parsed.origin) ?? lastKnownAuthToken;
+				const token = authTokensByOrigin.get(parsed.origin) ?? resolveFallbackToken();
 				if (token) {
 					headers['Authorization'] = token;
 				}
@@ -743,7 +800,10 @@ Object.defineProperty(window, 'electron', {
 			this._proxyHeaders = {};
 			this._aborted = false;
 			this._isProxied = async && isCrossOriginHttp(this._proxyUrl);
-			if (!this._isProxied) {
+			if (this._isProxied) {
+				this._readyStateOverride = 1;
+			} else {
+				this._readyStateOverride = null;
 				super.open(method, urlStr, async, username ?? null, password ?? null);
 			}
 		}
@@ -866,6 +926,7 @@ Object.defineProperty(window, 'electron', {
 					method: this._proxyMethod,
 					headers,
 					body: body ?? null,
+					timeoutMs: this._timeoutOverride > 0 ? this._timeoutOverride : null,
 				},
 			})
 				.then((resp) => {
@@ -886,8 +947,10 @@ Object.defineProperty(window, 'electron', {
 					console.error('[FluxerTauriProxy] XHR invoke failed', this._proxyMethod, this._proxyUrl, err);
 					this._respStatus = 0;
 					this._readyStateOverride = 4;
+					const msg = String(err).toLowerCase();
+					const isTimeout = msg.includes('timed out') || msg.includes('timeout');
 					this.dispatchEvent(new Event('readystatechange'));
-					this.dispatchEvent(new ProgressEvent('error'));
+					this.dispatchEvent(new ProgressEvent(isTimeout ? 'timeout' : 'error'));
 					this.dispatchEvent(new ProgressEvent('loadend'));
 				});
 		}

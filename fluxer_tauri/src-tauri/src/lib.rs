@@ -542,6 +542,7 @@ struct ProxyHttpRequest {
     method: String,
     headers: HashMap<String, String>,
     body: Option<String>,
+    timeout_ms: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -552,81 +553,180 @@ struct ProxyHttpResponse {
     body: String,
 }
 
-#[tauri::command]
-async fn proxy_http(req: ProxyHttpRequest) -> Result<ProxyHttpResponse, String> {
-    let origin = origin_from_url(&req.url)?;
-    tauri::async_runtime::spawn_blocking(move || -> Result<ProxyHttpResponse, String> {
-        let method = req.method.to_uppercase();
-        let config = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .build();
-        let agent: ureq::Agent = config.into();
+#[derive(Default)]
+struct ProxyHostFallbacks {
+    overrides: Mutex<HashMap<String, String>>,
+}
 
-        let mut has_origin = false;
-        let mut extra_headers: Vec<(String, String)> = Vec::new();
-        for (k, v) in &req.headers {
-            if k.eq_ignore_ascii_case("origin") {
-                has_origin = true;
-            }
-            if !k.eq_ignore_ascii_case("host") && !k.eq_ignore_ascii_case("content-length") {
-                extra_headers.push((k.clone(), v.clone()));
-            }
-        }
-        if !has_origin && method != "GET" && method != "HEAD" {
-            extra_headers.push(("Origin".to_string(), origin));
-        }
+fn migrated_fallback_host(host: &str) -> Option<&'static str> {
+    if host.eq_ignore_ascii_case("web.fluxer.app") {
+        Some("fluxer.com")
+    } else if host.eq_ignore_ascii_case("web.canary.fluxer.app") {
+        Some("canary.fluxer.com")
+    } else {
+        None
+    }
+}
 
-        let mut resp = match method.as_str() {
-            "GET" | "DELETE" | "HEAD" => {
-                let mut builder = match method.as_str() {
-                    "GET" => agent.get(&req.url),
-                    "DELETE" => agent.delete(&req.url),
-                    _ => agent.head(&req.url),
-                };
-                for (k, v) in &extra_headers {
-                    builder = builder.header(k, v);
-                }
-                builder
-                    .call()
-                    .map_err(|e| format!("HTTP proxy request failed: {e}"))?
-            }
-            "POST" | "PUT" | "PATCH" => {
-                let mut builder = match method.as_str() {
-                    "POST" => agent.post(&req.url),
-                    "PUT" => agent.put(&req.url),
-                    _ => agent.patch(&req.url),
-                };
-                for (k, v) in &extra_headers {
-                    builder = builder.header(k, v);
-                }
-                let body = req.body.unwrap_or_default();
-                builder
-                    .send(body)
-                    .map_err(|e| format!("HTTP proxy request failed: {e}"))?
-            }
-            _ => return Err(format!("Unsupported HTTP method: {method}")),
-        };
+fn rewrite_url_host(raw: &str, new_host: &str) -> Option<String> {
+    let mut parsed = tauri::Url::parse(raw).ok()?;
+    parsed.set_host(Some(new_host)).ok()?;
+    Some(parsed.to_string())
+}
 
-        let status = resp.status().as_u16();
-        let mut resp_headers = HashMap::new();
-        for (name, value) in resp.headers().iter() {
-            if let Ok(v) = value.to_str() {
-                resp_headers.insert(name.as_str().to_lowercase(), v.to_string());
-            }
+fn execute_proxy_http_once(
+    url: &str,
+    method: &str,
+    headers: &HashMap<String, String>,
+    body: Option<&str>,
+    timeout_ms: Option<u64>,
+) -> Result<ProxyHttpResponse, String> {
+    let origin = origin_from_url(url)?;
+    let global_timeout = std::time::Duration::from_millis(timeout_ms.unwrap_or(20_000).clamp(1_000, 120_000));
+    let connect_timeout = std::time::Duration::from_secs(5).min(global_timeout);
+
+    let config = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_connect(Some(connect_timeout))
+        .timeout_global(Some(global_timeout))
+        .build();
+    let agent: ureq::Agent = config.into();
+
+    let mut has_origin = false;
+    let mut extra_headers: Vec<(String, String)> = Vec::new();
+    for (k, v) in headers {
+        if k.eq_ignore_ascii_case("origin") {
+            has_origin = true;
+            extra_headers.push((k.clone(), origin.clone()));
+        } else if !k.eq_ignore_ascii_case("host") && !k.eq_ignore_ascii_case("content-length") {
+            extra_headers.push((k.clone(), v.clone()));
         }
-        let body = resp
-            .body_mut()
+    }
+    if !has_origin && method != "GET" && method != "HEAD" {
+        extra_headers.push(("Origin".to_string(), origin));
+    }
+
+    let mut resp = match method {
+        "GET" | "DELETE" | "HEAD" => {
+            let mut builder = match method {
+                "GET" => agent.get(url),
+                "DELETE" => agent.delete(url),
+                _ => agent.head(url),
+            };
+            for (k, v) in &extra_headers {
+                builder = builder.header(k, v);
+            }
+            builder
+                .call()
+                .map_err(|e| format!("HTTP proxy request failed: {e}"))?
+        }
+        "POST" | "PUT" | "PATCH" => {
+            let mut builder = match method {
+                "POST" => agent.post(url),
+                "PUT" => agent.put(url),
+                _ => agent.patch(url),
+            };
+            for (k, v) in &extra_headers {
+                builder = builder.header(k, v);
+            }
+            builder
+                .send(body.unwrap_or_default())
+                .map_err(|e| format!("HTTP proxy request failed: {e}"))?
+        }
+        _ => return Err(format!("Unsupported HTTP method: {method}")),
+    };
+
+    let status = resp.status().as_u16();
+    let mut resp_headers = HashMap::new();
+    for (name, value) in resp.headers().iter() {
+        if let Ok(v) = value.to_str() {
+            resp_headers.insert(name.as_str().to_lowercase(), v.to_string());
+        }
+    }
+    let resp_body = if status == 204 || status == 205 || status == 304 || method == "HEAD" {
+        String::new()
+    } else {
+        resp.body_mut()
+            .with_config()
+            .limit(32 * 1024 * 1024)
             .read_to_string()
-            .unwrap_or_default();
+            .map_err(|e| format!("Failed reading HTTP proxy response body: {e}"))?
+    };
 
-        Ok(ProxyHttpResponse {
-            status,
-            headers: resp_headers,
-            body,
-        })
+    Ok(ProxyHttpResponse {
+        status,
+        headers: resp_headers,
+        body: resp_body,
+    })
+}
+
+#[tauri::command]
+async fn proxy_http(
+    state: State<'_, ProxyHostFallbacks>,
+    req: ProxyHttpRequest,
+) -> Result<ProxyHttpResponse, String> {
+    let parsed_host = tauri::Url::parse(&req.url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase));
+
+    let cached_fallback = parsed_host
+        .as_deref()
+        .and_then(|h| state.overrides.lock().unwrap().get(h).cloned());
+
+    let effective_url = match (&parsed_host, &cached_fallback) {
+        (Some(_), Some(target_host)) => rewrite_url_host(&req.url, target_host).unwrap_or_else(|| req.url.clone()),
+        _ => req.url.clone(),
+    };
+
+    let method = req.method.to_uppercase();
+    let headers = req.headers;
+    let body = req.body;
+    let timeout_ms = req.timeout_ms;
+
+    let first_url = effective_url.clone();
+    let first_method = method.clone();
+    let first_headers = headers.clone();
+    let first_body = body.clone();
+
+    let first_res = tauri::async_runtime::spawn_blocking(move || {
+        execute_proxy_http_once(
+            &first_url,
+            &first_method,
+            &first_headers,
+            first_body.as_deref(),
+            timeout_ms,
+        )
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+
+    if first_res.is_ok() {
+        return first_res;
+    }
+
+    if cached_fallback.is_none()
+        && let Some(ref host) = parsed_host
+        && let Some(fallback_host) = migrated_fallback_host(host)
+        && let Some(fallback_url) = rewrite_url_host(&req.url, fallback_host)
+    {
+        let fb_url = fallback_url.clone();
+        let fb_res = tauri::async_runtime::spawn_blocking(move || {
+            execute_proxy_http_once(&fb_url, &method, &headers, body.as_deref(), timeout_ms)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+
+        if fb_res.is_ok() {
+            state
+                .overrides
+                .lock()
+                .unwrap()
+                .insert(host.clone(), fallback_host.to_string());
+        }
+        return fb_res;
+    }
+
+    first_res
 }
 
 #[derive(Serialize)]
@@ -1374,6 +1474,7 @@ pub fn run() {
             app.manage(AppStoreState::load(store_path));
             app.manage(HandoffState::default());
             app.manage(TrayMenuState::default());
+            app.manage(ProxyHostFallbacks::default());
             app.manage(updater::UpdaterState::default());
             app.manage(screen_capture::ScreenCaptureState::default());
             // Build main window programmatically so we can inject the window.electron bridge
@@ -1539,4 +1640,27 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running Fluxer Tauri");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rewrites_migrated_fluxer_hosts() {
+        assert_eq!(migrated_fallback_host("web.fluxer.app"), Some("fluxer.com"));
+        assert_eq!(
+            migrated_fallback_host("web.canary.fluxer.app"),
+            Some("canary.fluxer.com")
+        );
+        assert_eq!(migrated_fallback_host("fluxer.com"), None);
+        assert_eq!(
+            rewrite_url_host(
+                "https://web.fluxer.app/api/v1/channels/123/messages?limit=50",
+                "fluxer.com"
+            )
+            .as_deref(),
+            Some("https://fluxer.com/api/v1/channels/123/messages?limit=50")
+        );
+    }
 }

@@ -4,7 +4,12 @@
   "description": "Default capabilities for Fluxer Tauri main window",
   "windows": ["main"],
   "remote": {
-    "urls": ["https://web.fluxer.app/*", "https://*.fluxer.app/*"]
+    "urls": [
+      "https://web.fluxer.app/*",
+      "https://*.fluxer.app/*",
+      "https://fluxer.com/*",
+      "https://*.fluxer.com/*"
+    ]
   },
   "permissions": [
     "core:default",
