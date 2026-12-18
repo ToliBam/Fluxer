@@ -273,6 +273,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.meta.outputs.tag }}
           RELEASE_VERSION: ${{ needs.meta.outputs.version }}
@@ -281,12 +282,13 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
         run: |
           set -euo pipefail
-          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
-            gh release upload "${RELEASE_TAG}" release-assets/* --clobber
+          if gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" release-assets/* --repo "${GITHUB_REPOSITORY}" --clobber
           else
             args=(
               release create "${RELEASE_TAG}"
               release-assets/*
+              --repo "${GITHUB_REPOSITORY}"
               --title "Fluxer Tauri v${RELEASE_VERSION}"
               --generate-notes
             )
