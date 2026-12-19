@@ -1,0 +1,165 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Sync Upstream into dev
+
+on:
+  schedule:
+    # Check hourly; heavy checkout only runs when upstream/main has new commits
+    - cron: '0 * * * *'
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      sync_main:
+        description: Also fast-forward fork's main branch to upstream/main
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream-dev
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check if upstream has new commits
+    if: ${{ github.actor != 'github-actions[bot]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      should_sync: ${{ steps.compare.outputs.should_sync }}
+      upstream_sha: ${{ steps.compare.outputs.upstream_sha }}
+      origin_main_sha: ${{ steps.compare.outputs.origin_main_sha }}
+    steps:
+      - name: Compare upstream/main vs origin/main SHAs (no checkout)
+        id: compare
+        shell: bash
+        env:
+          UPSTREAM_URL: https://github.com/fluxerapp/fluxer.git
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          upstream_sha="$(git ls-remote "${UPSTREAM_URL}" refs/heads/main | awk '{print $1}')"
+          origin_main_sha="$(git ls-remote "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" refs/heads/main | awk '{print $1}')"
+
+          echo "upstream/main: ${upstream_sha:-missing}"
+          echo "origin/main  : ${origin_main_sha:-missing}"
+          echo "upstream_sha=${upstream_sha}" >> "${GITHUB_OUTPUT}"
+          echo "origin_main_sha=${origin_main_sha}" >> "${GITHUB_OUTPUT}"
+
+          if [[ "${EVENT_NAME}" == "schedule" ]]; then
+            if [[ -n "${upstream_sha}" && "${upstream_sha}" != "${origin_main_sha}" ]]; then
+              echo "should_sync=true" >> "${GITHUB_OUTPUT}"
+              echo "New upstream commits detected — proceeding to sync."
+            else
+              echo "should_sync=false" >> "${GITHUB_OUTPUT}"
+              echo "No new upstream commits. Skipping checkout."
+            fi
+          else
+            # Always sync on manual workflow_dispatch or push to main (e.g. GitHub "Sync fork")
+            echo "should_sync=true" >> "${GITHUB_OUTPUT}"
+            echo "Triggered by ${EVENT_NAME} — proceeding to sync."
+          fi
+
+  sync:
+    name: Sync upstream/main -> dev (keep README & .github)
+    needs:
+      - check
+    if: ${{ needs.check.outputs.should_sync == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      UPSTREAM_URL: https://github.com/fluxerapp/fluxer.git
+      SYNC_MAIN: ${{ inputs.sync_main }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure git identity and upstream remote
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git remote get-url upstream >/dev/null 2>&1; then
+            git remote set-url upstream "${UPSTREAM_URL}"
+          else
+            git remote add upstream "${UPSTREAM_URL}"
+          fi
+          git fetch upstream main --tags --no-recurse-submodules
+
+      - name: Update fork main branch (fast-forward only)
+        if: ${{ github.event_name != 'push' && (github.event_name == 'schedule' || inputs.sync_main == true) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git show-ref --verify --quiet refs/remotes/origin/main; then
+            git checkout -B main origin/main
+            if git merge-base --is-ancestor main upstream/main; then
+              if [[ "$(git rev-parse main)" != "$(git rev-parse upstream/main)" ]]; then
+                git merge --ff-only upstream/main
+                git push origin main
+              else
+                echo "origin/main is already up to date with upstream/main."
+              fi
+            else
+              echo "::warning::origin/main has diverged from upstream/main; skipping fast-forward."
+            fi
+          fi
+
+      - name: Merge upstream/main into dev (excluding README.md and .github/)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin dev
+          git checkout -B dev origin/dev
+
+          if git merge-base --is-ancestor upstream/main dev; then
+            echo "dev already contains all commits from upstream/main. Nothing to sync."
+            exit 0
+          fi
+
+          # Start merge without committing so we can protect README.md and entire .github/
+          set +e
+          git merge --no-ff --no-commit upstream/main
+          merge_exit=$?
+          set -e
+
+          # 1. Always preserve our README.md exactly as in dev
+          git checkout HEAD -- README.md
+
+          # 2. Always preserve our exact .github/ directory (reverts edits, keeps deletions, drops new upstream files)
+          git rm -rf --cached --ignore-unmatch -- .github >/dev/null || true
+          rm -rf .github
+          git checkout HEAD -- .github
+
+          # 3. Check if any conflicts remain outside README.md and .github/
+          unmerged="$(git diff --name-only --diff-filter=U || true)"
+          if [[ -n "${unmerged}" ]]; then
+            echo "::error::Automatic merge failed due to conflicts outside README.md and .github/:"
+            echo "${unmerged}"
+            git merge --abort || true
+            exit 1
+          fi
+
+          # 4. Commit and push only if the merge actually changed files (with [skip ci] so builds do not trigger)
+          if git diff --cached --quiet; then
+            echo "Only README.md / .github/ differed in upstream/main; recording merge without file changes."
+          fi
+
+          if [[ ${merge_exit} -ne 0 ]] || ! git diff --cached --quiet || ! git merge-base --is-ancestor upstream/main dev; then
+            git commit --no-edit -m "chore(sync): merge upstream/main [skip ci]"
+            # GITHUB_TOKEN + [skip ci] both ensure Release Tauri Desktop does NOT trigger on sync commits
+            git push origin dev
+            echo "Successfully merged upstream/main into dev (without README.md and .github/, CI build skipped)."
+          fi

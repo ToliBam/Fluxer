@@ -33,7 +33,7 @@ struct StorageEntry {
     updated_at: u64,
 }
 
-struct AppStoreState {
+pub(crate) struct AppStoreState {
     path: PathBuf,
     data: Mutex<PersistedStoreData>,
 }
@@ -228,6 +228,16 @@ impl AppStoreState {
         if let Ok(json) = serde_json::to_string(data) {
             let _ = fs::write(&self.path, json);
         }
+    }
+
+    pub(crate) fn get_marker_value(&self, key: &str) -> Option<String> {
+        self.data.lock().unwrap().markers.get(key).cloned()
+    }
+
+    pub(crate) fn set_marker_value(&self, key: String, value: String) {
+        let mut data = self.data.lock().unwrap();
+        data.markers.insert(key, value);
+        self.save_locked(&data);
     }
 }
 
@@ -427,7 +437,7 @@ fn normalized_arch() -> &'static str {
 }
 
 #[tauri::command]
-fn get_desktop_info(app: tauri::AppHandle) -> DesktopInfo {
+fn get_desktop_info(app: tauri::AppHandle, store: State<'_, AppStoreState>) -> DesktopInfo {
     let version = app.package_info().version.to_string();
     let platform = if cfg!(target_os = "windows") {
         "win32"
@@ -438,10 +448,13 @@ fn get_desktop_info(app: tauri::AppHandle) -> DesktopInfo {
     };
     let arch = normalized_arch();
     let wayland_session = cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let install_mode = updater::detect_install_mode();
+    let saved_channel = store.get_marker_value(updater::UPDATE_CHANNEL_MARKER_KEY);
+    let active_channel = updater::resolve_active_channel(&app, saved_channel.as_deref());
 
     DesktopInfo {
         version: version.clone(),
-        channel: "stable",
+        channel: active_channel.as_str(),
         arch,
         hardware_arch: arch,
         running_under_rosetta: false,
@@ -451,10 +464,14 @@ fn get_desktop_info(app: tauri::AppHandle) -> DesktopInfo {
         chrome_version: "",
         node_version: "",
         wayland_session,
-        portable: false,
+        portable: install_mode.is_portable(),
         flatpak: false,
         flatpak_app_id: None,
-        shell_updates: "download",
+        shell_updates: if install_mode.can_self_update() {
+            "app"
+        } else {
+            "download"
+        },
         chromium_runtime: ChromiumRuntimeInfo {
             enable_features: Vec::new(),
             disable_features: Vec::new(),
@@ -462,9 +479,38 @@ fn get_desktop_info(app: tauri::AppHandle) -> DesktopInfo {
         },
         platform,
         app_version: version,
-        build_channel: "stable",
+        build_channel: active_channel.as_str(),
         runtime: "tauri",
     }
+}
+
+#[tauri::command]
+fn get_update_channel(app: tauri::AppHandle, store: State<'_, AppStoreState>) -> String {
+    let saved = store.get_marker_value(updater::UPDATE_CHANNEL_MARKER_KEY);
+    updater::resolve_active_channel(&app, saved.as_deref())
+        .as_str()
+        .to_string()
+}
+
+#[tauri::command]
+fn set_update_channel(
+    app: tauri::AppHandle,
+    store: State<'_, AppStoreState>,
+    updater_state: State<'_, updater::UpdaterState>,
+    channel: String,
+) -> Result<String, String> {
+    let parsed = updater::UpdateChannel::from_raw(&channel)
+        .ok_or_else(|| format!("Invalid update channel: {channel} (expected 'stable' or 'dev')"))?;
+    store.set_marker_value(
+        updater::UPDATE_CHANNEL_MARKER_KEY.to_string(),
+        parsed.as_str().to_string(),
+    );
+    updater_state.invalidate_cache();
+    refresh_tray_menu(&app);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.emit("fluxer://updater-channel-changed", parsed.as_str());
+    }
+    Ok(parsed.as_str().to_string())
 }
 
 #[tauri::command]
@@ -1129,6 +1175,7 @@ struct TrayRuntimePayload {
 struct TrayMenuState {
     runtime: Mutex<TrayRuntimePayload>,
     strings: Mutex<HashMap<String, String>>,
+    locale: Mutex<String>,
 }
 
 impl Default for TrayMenuState {
@@ -1136,6 +1183,7 @@ impl Default for TrayMenuState {
         Self {
             runtime: Mutex::new(TrayRuntimePayload::default()),
             strings: Mutex::new(HashMap::new()),
+            locale: Mutex::new(String::new()),
         }
     }
 }
@@ -1279,6 +1327,55 @@ fn build_tray_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     }
 
     menu.append(&PredefinedMenuItem::separator(app)?)?;
+    let is_ru = state
+        .locale
+        .lock()
+        .unwrap()
+        .to_ascii_lowercase()
+        .starts_with("ru")
+        || strings
+            .get("desktop.tray.quit")
+            .is_some_and(|s| s.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c)));
+    let active_channel = {
+        let store = app.state::<AppStoreState>();
+        let saved = store.get_marker_value(updater::UPDATE_CHANNEL_MARKER_KEY);
+        updater::resolve_active_channel(app, saved.as_deref())
+    };
+    let ch_stable_item = CheckMenuItem::with_id(
+        app,
+        "update-channel:stable",
+        if is_ru {
+            "Стабильный (Release)"
+        } else {
+            "Stable (Release)"
+        },
+        true,
+        active_channel == updater::UpdateChannel::Stable,
+        None::<&str>,
+    )?;
+    let ch_dev_item = CheckMenuItem::with_id(
+        app,
+        "update-channel:dev",
+        if is_ru {
+            "Тестовый (Dev)"
+        } else {
+            "Test (Dev)"
+        },
+        true,
+        active_channel == updater::UpdateChannel::Dev,
+        None::<&str>,
+    )?;
+    let channel_submenu = Submenu::with_items(
+        app,
+        if is_ru {
+            "Канал обновлений"
+        } else {
+            "Update Channel"
+        },
+        true,
+        &[&ch_stable_item, &ch_dev_item],
+    )?;
+    menu.append(&channel_submenu)?;
     menu.append(&MenuItem::with_id(
         app,
         "check-for-updates",
@@ -1352,9 +1449,12 @@ fn set_tray_runtime_state(app: tauri::AppHandle, state: TrayRuntimePayload) {
 }
 
 #[tauri::command]
-fn set_native_locale(app: tauri::AppHandle, strings: HashMap<String, String>) {
+fn set_native_locale(app: tauri::AppHandle, locale: Option<String>, strings: HashMap<String, String>) {
     {
         let tray_state = app.state::<TrayMenuState>();
+        if let Some(loc) = locale {
+            *tray_state.locale.lock().unwrap() = loc;
+        }
         *tray_state.strings.lock().unwrap() = strings;
     }
     refresh_tray_menu(&app);
@@ -1422,8 +1522,12 @@ pub fn run() {
         }))
         .invoke_handler(tauri::generate_handler![
             get_desktop_info,
+            get_update_channel,
+            set_update_channel,
             updater::get_current_version,
+            updater::get_desktop_update_state,
             updater::check_for_updates,
+            updater::apply_desktop_update,
             window_minimize,
             window_maximize,
             window_close,
@@ -1466,11 +1570,17 @@ pub fn run() {
             native_audio::native_audio_stop,
         ])
         .setup(|app| {
-            let store_path = app
-                .path()
-                .app_data_dir()
-                .unwrap_or_else(|_| PathBuf::from("."))
-                .join("store.json");
+            updater::cleanup_old_executable();
+            let portable_data_dir = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.join("fluxer-data")))
+                .filter(|d| d.is_dir());
+            let base_data_dir = portable_data_dir.unwrap_or_else(|| {
+                app.path()
+                    .app_data_dir()
+                    .unwrap_or_else(|_| PathBuf::from("."))
+            });
+            let store_path = base_data_dir.join("store.json");
             app.manage(AppStoreState::load(store_path));
             app.manage(HandoffState::default());
             app.manage(TrayMenuState::default());
@@ -1608,6 +1718,27 @@ pub fn run() {
                                 "fluxer://tray-action",
                                 serde_json::json!({ "action": "toggle-custom-css" }),
                             );
+                        }
+                    }
+                    id if id.starts_with("update-channel:") => {
+                        let raw_ch = id.trim_start_matches("update-channel:");
+                        if let Some(parsed) = updater::UpdateChannel::from_raw(raw_ch) {
+                            let store = app.state::<AppStoreState>();
+                            store.set_marker_value(
+                                updater::UPDATE_CHANNEL_MARKER_KEY.to_string(),
+                                parsed.as_str().to_string(),
+                            );
+                            let updater_state = app.state::<updater::UpdaterState>();
+                            updater_state.invalidate_cache();
+                            refresh_tray_menu(app);
+                            focus_main_window(app);
+                            if let Some(window) = app.get_webview_window("main") {
+                                let _ = window.emit("fluxer://updater-channel-changed", parsed.as_str());
+                                let _ = window.emit(
+                                    "fluxer://tray-action",
+                                    serde_json::json!({ "action": "check-for-updates" }),
+                                );
+                            }
                         }
                     }
                     "check-for-updates" => {

@@ -3,20 +3,25 @@ name: Release Tauri Desktop
 
 on:
   push:
-    tags:
-      - 'tauri-v*'
+    branches:
+      - dev
+      - release
   workflow_dispatch:
     inputs:
+      channel:
+        description: Release channel (dev = prerelease with -dev.N, release = stable version without suffix)
+        required: false
+        type: choice
+        options:
+          - auto
+          - dev
+          - release
+        default: auto
       version:
-        description: Release version (e.g. 0.1.1). Defaults to version in fluxer_tauri/src-tauri/tauri.conf.json.
+        description: Explicit SemVer override (optional; leave empty for automatic commit-based versioning)
         required: false
         default: ''
         type: string
-      prerelease:
-        description: Mark GitHub Release as prerelease
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: read
@@ -27,55 +32,89 @@ concurrency:
 
 jobs:
   meta:
-    name: Resolve release metadata
+    name: Validate commits & compute version
+    # Build & version only on manual dispatch or real user pushes/merges (never on sync CI / bot commits)
+    if: >-
+      ${{
+        github.event_name == 'workflow_dispatch' ||
+        (
+          github.actor != 'github-actions[bot]' &&
+          github.event.head_commit.author.name != 'github-actions[bot]' &&
+          github.event.head_commit.committer.name != 'github-actions[bot]' &&
+          !contains(github.event.head_commit.message, '[skip ci]') &&
+          !contains(github.event.head_commit.message, '[ci skip]') &&
+          !startsWith(github.event.head_commit.message, 'chore(sync):')
+        )
+      }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       version: ${{ steps.resolve.outputs.version }}
       tag: ${{ steps.resolve.outputs.tag }}
       prerelease: ${{ steps.resolve.outputs.prerelease }}
+      channel: ${{ steps.resolve.outputs.channel }}
+      bump: ${{ steps.resolve.outputs.bump }}
     steps:
-      - name: Checkout source
+      - name: Checkout full git history and tags
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
 
-      - name: Resolve version and tag
+      - name: Validate pushed commit messages
+        if: github.event_name == 'push'
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            node fluxer_tauri/scripts/validate-commits.mjs --first-parent --range "${BEFORE_SHA}..${AFTER_SHA}"
+          else
+            node fluxer_tauri/scripts/validate-commits.mjs
+          fi
+
+      - name: Compute SemVer and generate changelog
         id: resolve
         shell: bash
         env:
+          INPUT_CHANNEL: ${{ inputs.channel }}
           INPUT_VERSION: ${{ inputs.version }}
-          INPUT_PRERELEASE: ${{ inputs.prerelease }}
-          REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          if [[ "${REF_TYPE}" == "tag" ]]; then
-            tag="${REF_NAME}"
-            version="${tag#tauri-v}"
-            version="${version#v}"
+          if [[ -n "${INPUT_CHANNEL}" && "${INPUT_CHANNEL}" != "auto" ]]; then
+            channel="${INPUT_CHANNEL}"
+          elif [[ "${REF_NAME}" == "release" ]]; then
+            channel="release"
           else
-            raw="${INPUT_VERSION#tauri-v}"
-            raw="${raw#v}"
-            if [[ -n "${raw}" ]]; then
-              version="${raw}"
-            else
-              version="$(node -e "console.log(JSON.parse(require('fs').readFileSync('fluxer_tauri/src-tauri/tauri.conf.json','utf8')).version)")"
-            fi
-            tag="tauri-v${version}"
+            channel="dev"
           fi
 
-          if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "Invalid semver version: ${version}" >&2
-            exit 1
+          args=(
+            fluxer_tauri/scripts/release-version.mjs
+            --channel "${channel}"
+            --build-number "${RUN_NUMBER}"
+            --repo "${GITHUB_REPOSITORY}"
+            --changelog-out release-notes.md
+            --github-output "${GITHUB_OUTPUT}"
+          )
+          if [[ -n "${INPUT_VERSION}" ]]; then
+            args+=(--version "${INPUT_VERSION}")
           fi
 
-          prerelease="false"
-          if [[ "${INPUT_PRERELEASE}" == "true" || "${version}" == *-* ]]; then
-            prerelease="true"
-          fi
+          node "${args[@]}"
+          echo "--- Generated Changelog ---"
+          cat release-notes.md
 
-          echo "version=${version}" >> "${GITHUB_OUTPUT}"
-          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
-          echo "prerelease=${prerelease}" >> "${GITHUB_OUTPUT}"
+      - name: Upload generated changelog
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tauri-release-notes-${{ github.sha }}
+          path: release-notes.md
+          if-no-files-found: error
+          retention-days: 1
 
   build_frontend:
     name: Build fluxer_app renderer
@@ -195,48 +234,74 @@ jobs:
           name: fluxer-app-dist-${{ github.sha }}
           path: fluxer_app/dist
 
-      - name: Set Tauri release version
+      - name: Apply computed version to Tauri manifests
         shell: bash
         env:
           RELEASE_VERSION: ${{ needs.meta.outputs.version }}
+          RELEASE_CHANNEL: ${{ needs.meta.outputs.channel }}
         run: |
-          node <<'EOF'
-          const fs = require('fs');
-          const v = process.env.RELEASE_VERSION;
+          node fluxer_tauri/scripts/release-version.mjs \
+            --channel "${RELEASE_CHANNEL}" \
+            --version "${RELEASE_VERSION}" \
+            --apply
 
-          for (const p of ['fluxer_tauri/package.json', 'fluxer_tauri/src-tauri/tauri.conf.json']) {
-            const json = JSON.parse(fs.readFileSync(p, 'utf8'));
-            json.version = v;
-            fs.writeFileSync(p, JSON.stringify(json, null, 2) + '\n');
-          }
+      - name: Build bridge & run Rust unit tests
+        env:
+          FLUXER_GITHUB_REPO: ${{ github.repository }}
+        run: |
+          pnpm --filter fluxer_tauri build:bridge
+          cargo test -p fluxer-tauri
 
-          const cargoPath = 'fluxer_tauri/src-tauri/Cargo.toml';
-          const cargo = fs.readFileSync(cargoPath, 'utf8').replace(/^version = ".*"$/m, `version = "${v}"`);
-          fs.writeFileSync(cargoPath, cargo);
-          EOF
-
-      - name: Build Tauri bundle
+      - name: Build Tauri bundle & standalone binary
         env:
           FLUXER_GITHUB_REPO: ${{ github.repository }}
           APPIMAGE_EXTRACT_AND_RUN: '1'
           NO_STRIP: 'true'
         run: pnpm --filter fluxer_tauri build
 
-      - name: Collect release installers (Windows)
+      - name: Collect installers & single-exe portable (Windows)
         if: matrix.platform == 'windows'
         shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.meta.outputs.version }}
         run: |
           New-Item -ItemType Directory -Force release-assets | Out-Null
-          Get-ChildItem -Path target/release/bundle -Recurse -File -Include *.exe,*.msi |
-            Copy-Item -Destination release-assets/
+          if (Test-Path target/release/bundle/nsis) {
+            Get-ChildItem -Path target/release/bundle/nsis -Filter *.exe -File |
+              Copy-Item -Destination release-assets/
+          }
+          if (Test-Path target/release/bundle/msi) {
+            Get-ChildItem -Path target/release/bundle/msi -Filter *.msi -File |
+              Copy-Item -Destination release-assets/
+          }
+          if (-not (Test-Path target/release/fluxer-tauri.exe)) {
+            throw "Standalone portable binary target/release/fluxer-tauri.exe was not produced!"
+          }
+          Copy-Item -Path target/release/fluxer-tauri.exe `
+            -Destination "release-assets/Fluxer_${env:RELEASE_VERSION}_windows_x64_portable.exe"
           Get-ChildItem release-assets
 
-      - name: Collect release installers (Linux)
+      - name: Collect installers & single-file portable (Linux)
         if: matrix.platform == 'linux'
         shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.meta.outputs.version }}
         run: |
+          set -euo pipefail
           mkdir -p release-assets
-          find target/release/bundle -type f \( -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \) -exec cp -v {} release-assets/ \;
+          if [[ -d target/release/bundle/deb ]]; then
+            find target/release/bundle/deb -maxdepth 1 -type f -name '*.deb' -exec cp -v {} release-assets/ \;
+          fi
+          if [[ -d target/release/bundle/rpm ]]; then
+            find target/release/bundle/rpm -maxdepth 1 -type f -name '*.rpm' -exec cp -v {} release-assets/ \;
+          fi
+          # Copy ONLY Fluxer AppImage (exclude cached linuxdeploy* helper tools) as single-file portable
+          appimg="$(find target/release/bundle/appimage -maxdepth 1 -type f -name '*.AppImage' ! -name 'linuxdeploy*' | head -n 1)"
+          if [[ -z "${appimg}" ]]; then
+            echo "Fluxer AppImage was not produced!" >&2
+            exit 1
+          fi
+          cp -v "${appimg}" "release-assets/Fluxer_${RELEASE_VERSION}_linux_amd64_portable.AppImage"
           ls -la release-assets
 
       - name: Upload platform release assets
@@ -249,7 +314,6 @@ jobs:
 
   publish_release:
     name: Publish GitHub Release
-    if: ${{ !cancelled() && needs.meta.result == 'success' && needs.build_frontend.result == 'success' && (needs.build_tauri.result == 'success' || needs.build_tauri.result == 'failure') }}
     needs:
       - meta
       - build_frontend
@@ -259,44 +323,60 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download release installers
+      - name: Download release assets
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: tauri-bundle-*-${{ github.sha }}
           path: release-assets
           merge-multiple: true
 
+      - name: Download generated changelog
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: tauri-release-notes-${{ github.sha }}
+          path: .
+
       - name: Generate SHA256 checksums
         working-directory: release-assets
         run: sha256sum * > SHA256SUMS.txt
 
-      - name: Create or update GitHub Release
+      - name: Publish to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.meta.outputs.tag }}
           RELEASE_VERSION: ${{ needs.meta.outputs.version }}
+          RELEASE_CHANNEL: ${{ needs.meta.outputs.channel }}
           IS_PRERELEASE: ${{ needs.meta.outputs.prerelease }}
           TARGET_SHA: ${{ github.sha }}
-          REF_TYPE: ${{ github.ref_type }}
         run: |
           set -euo pipefail
+          if [[ "${RELEASE_CHANNEL}" == "dev" ]]; then
+            title="Fluxer Tauri v${RELEASE_VERSION} (Dev)"
+          else
+            title="Fluxer Tauri v${RELEASE_VERSION}"
+          fi
+
           if gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "${RELEASE_TAG}" release-assets/* --repo "${GITHUB_REPOSITORY}" --clobber
+            gh release edit "${RELEASE_TAG}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "${title}" \
+              --notes-file release-notes.md \
+              --prerelease="${IS_PRERELEASE}"
           else
             args=(
               release create "${RELEASE_TAG}"
               release-assets/*
               --repo "${GITHUB_REPOSITORY}"
-              --title "Fluxer Tauri v${RELEASE_VERSION}"
-              --generate-notes
+              --target "${TARGET_SHA}"
+              --title "${title}"
+              --notes-file release-notes.md
             )
-            if [[ "${REF_TYPE}" != "tag" ]]; then
-              args+=(--target "${TARGET_SHA}")
-            fi
             if [[ "${IS_PRERELEASE}" == "true" ]]; then
               args+=(--prerelease)
+            else
+              args+=(--latest)
             fi
             gh "${args[@]}"
           fi
