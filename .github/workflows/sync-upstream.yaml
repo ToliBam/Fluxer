@@ -3,8 +3,11 @@ name: Sync Upstream into dev
 
 on:
   schedule:
-    # Daily sync at 04:00 UTC
-    - cron: '0 4 * * *'
+    # Check hourly; heavy checkout only runs when upstream/main has new commits
+    - cron: '0 * * * *'
+  push:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       sync_main:
@@ -21,8 +24,55 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check:
+    name: Check if upstream has new commits
+    if: ${{ github.actor != 'github-actions[bot]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      should_sync: ${{ steps.compare.outputs.should_sync }}
+      upstream_sha: ${{ steps.compare.outputs.upstream_sha }}
+      origin_main_sha: ${{ steps.compare.outputs.origin_main_sha }}
+    steps:
+      - name: Compare upstream/main vs origin/main SHAs (no checkout)
+        id: compare
+        shell: bash
+        env:
+          UPSTREAM_URL: https://github.com/fluxerapp/fluxer.git
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          upstream_sha="$(git ls-remote "${UPSTREAM_URL}" refs/heads/main | awk '{print $1}')"
+          origin_main_sha="$(git ls-remote "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" refs/heads/main | awk '{print $1}')"
+
+          echo "upstream/main: ${upstream_sha:-missing}"
+          echo "origin/main  : ${origin_main_sha:-missing}"
+          echo "upstream_sha=${upstream_sha}" >> "${GITHUB_OUTPUT}"
+          echo "origin_main_sha=${origin_main_sha}" >> "${GITHUB_OUTPUT}"
+
+          if [[ "${EVENT_NAME}" == "schedule" ]]; then
+            if [[ -n "${upstream_sha}" && "${upstream_sha}" != "${origin_main_sha}" ]]; then
+              echo "should_sync=true" >> "${GITHUB_OUTPUT}"
+              echo "New upstream commits detected — proceeding to sync."
+            else
+              echo "should_sync=false" >> "${GITHUB_OUTPUT}"
+              echo "No new upstream commits. Skipping checkout."
+            fi
+          else
+            # Always sync on manual workflow_dispatch or push to main (e.g. GitHub "Sync fork")
+            echo "should_sync=true" >> "${GITHUB_OUTPUT}"
+            echo "Triggered by ${EVENT_NAME} — proceeding to sync."
+          fi
+
   sync:
     name: Sync upstream/main -> dev (keep README & .github)
+    needs:
+      - check
+    if: ${{ needs.check.outputs.should_sync == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -49,7 +99,7 @@ jobs:
           git fetch upstream main --tags --no-recurse-submodules
 
       - name: Update fork main branch (fast-forward only)
-        if: ${{ github.event_name == 'schedule' || inputs.sync_main == true }}
+        if: ${{ github.event_name != 'push' && (github.event_name == 'schedule' || inputs.sync_main == true) }}
         shell: bash
         run: |
           set -euo pipefail
