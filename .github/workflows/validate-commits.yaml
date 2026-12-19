@@ -24,6 +24,7 @@ permissions:
 jobs:
   validate-commits:
     name: Validate Conventional Commits
+    if: ${{ github.event_name == 'pull_request' || (!contains(github.event.head_commit.message, '[skip ci]') && !startsWith(github.event.head_commit.message, 'chore(sync):')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

@@ -33,6 +33,7 @@ concurrency:
 jobs:
   meta:
     name: Validate commits & compute version
+    if: ${{ github.event_name == 'workflow_dispatch' || (!contains(github.event.head_commit.message, '[skip ci]') && !startsWith(github.event.head_commit.message, 'chore(sync):')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:

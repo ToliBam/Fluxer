@@ -28,11 +28,13 @@
 1. **Вся текущая разработка, фичи и багфиксы идут в ветку `dev`** (напрямую в `dev` или через короткоживущие ветки `feat/<name>`, `fix/<name>` с PR в `dev`).
 2. **ЗАПРЕЩЕНО пушить непроверенный код напрямую в `release`**. Обновление `release` выполняется **только через Pull Request (Merge Request) из `dev` в `release`** после проверки тестовой `-dev` сборки.
 3. **Синхронизация с оригинальным проектом (`upstream`)**:
-   ```bash
-   git fetch upstream
-   git checkout dev
-   git rebase upstream/main
-   ```
+   - Автоматически выполняется воркфлоу `.github/workflows/sync-upstream.yaml` (ежедневно в `04:00 UTC` или вручную через **Actions → Sync Upstream into dev**): обновляет `main`, сливает `upstream/main` в `dev` **с сохранением наших `README.md` и `.github/`**, и помечает коммит `chore(sync): merge upstream/main [skip ci]`, чтобы CI-сборка `Release Tauri Desktop` **не** запускалась на синхронизационные коммиты (только на пуши разработчиков).
+   - Вручную (используй `merge`, а не `rebase`, чтобы не переписывать историю запушенных веток с тегами):
+     ```bash
+     git fetch upstream
+     git checkout dev
+     git merge upstream/main
+     ```
 
 ---
 

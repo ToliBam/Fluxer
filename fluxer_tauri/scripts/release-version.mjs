@@ -206,11 +206,19 @@ function isAncestor(ref) {
 	}
 }
 
+const TRACKED_PATHS = [
+	'fluxer_tauri',
+	'.github/workflows/release-tauri.yaml',
+	'.github/workflows/validate-commits.yaml',
+	'.github/workflows/sync-upstream.yaml',
+	'AGENTS.md',
+];
+
 function readCommitsSince(baseTag) {
 	const rangeArgs =
 		baseTag && isAncestor(baseTag)
-			? ['log', '--format=%H%x1f%B%x1e', `${baseTag}..HEAD`]
-			: ['log', '--format=%H%x1f%B%x1e', '-n', '50', 'HEAD', '--', 'fluxer_tauri', '.github/workflows'];
+			? ['log', '--format=%H%x1f%B%x1e', `${baseTag}..HEAD`, '--', ...TRACKED_PATHS]
+			: ['log', '--format=%H%x1f%B%x1e', '-n', '50', 'HEAD', '--', ...TRACKED_PATHS];
 
 	const out = execFileSync('git', rangeArgs, {cwd: REPO_ROOT, encoding: 'utf8'});
 	return out
@@ -220,7 +228,8 @@ function readCommitsSince(baseTag) {
 		.map((entry) => {
 			const sep = entry.indexOf('\x1f');
 			return parseCommit(entry.slice(0, sep).trim(), entry.slice(sep + 1).trim());
-		});
+		})
+		.filter((c) => !c.header.startsWith('chore(sync):'));
 }
 
 function applyVersionToManifests(version, channel) {

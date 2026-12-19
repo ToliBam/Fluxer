@@ -22,6 +22,10 @@ try {
 			cwd: repoRoot,
 			stdio: 'ignore',
 		});
+		execFileSync('git', ['config', 'merge.ours.driver', 'true'], {
+			cwd: repoRoot,
+			stdio: 'ignore',
+		});
 	}
 } catch {
 	// Ignore in CI or non-git environments

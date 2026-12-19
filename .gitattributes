@@ -15,3 +15,4 @@ deploy/**/Caddyfile text eol=lf
 fluxer_docs/src/installer/install.sh text eol=lf
 fluxer_docs/src/installer/install.ps1 text eol=lf
 fluxer_docs/src/content/docs/operator/rexctl.mdx text eol=lf linguist-generated
+README.md merge=ours
