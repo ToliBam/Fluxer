@@ -12764,11 +12764,6 @@ msgstr "Neizdevās pievienoties šai kopienai. Pēc brīža mēģini vēlreiz."
 msgid "Couldn't leave group"
 msgstr "Neizdevās pamest grupu"
 
-#. Error modal body shown when leaving a community fails. Keep the tone plain and specific.
-#: src/features/guild/hooks/useLeaveGuild.tsx
-msgid "Couldn't leave right now. Try again in a moment."
-msgstr "Pašlaik neizdevās pamest. Pēc brīža mēģini vēlreiz."
-
 #. Title of the error modal shown when opening the authorized apps management modal fails.
 #: src/features/user/components/modals/tabs/account_security_tab/AccountSecuritySections.tsx
 msgid "Couldn't load authorized apps"
@@ -18608,6 +18603,11 @@ msgstr "Izlases GIF"
 #: src/features/ui/action_menu/items/ChannelMenuItems.tsx
 msgid "Favorite group DM"
 msgstr "Pievienot grupas saraksti izlasei"
+
+#. Role description announced for an inline pill that shows a link to saved media sent from the favorites picker. Lowercase.
+#: src/features/messaging/components/markdown/renderers/LinkRenderer.tsx
+msgid "favorite link"
+msgstr "izlases saite"
 
 #. Desktop tabs. Label of a tab showing favorites.
 #. Name of Favorites, the collection of images, GIFs, videos, stickers and links someone keeps. Used as a tab, a heading and a settings tab.
@@ -28905,6 +28905,11 @@ msgstr "Atvērt {contextName}"
 #: src/features/user/components/profile/VoiceActivityCard.tsx
 msgid "Open {displayName}"
 msgstr "Atvērt {displayName}"
+
+#. Accessible label for an inline pill that shows a link to saved media sent from the favorites picker. filename is the media file name.
+#: src/features/messaging/components/markdown/renderers/LinkRenderer.tsx
+msgid "Open {filename}"
+msgstr "Atvērt {filename}"
 
 #. First install step on Apple devices. host is the new domain. Safari is the browser.
 #: src/features/app/domain_migration/DomainMovedStepsModal.tsx
@@ -40469,6 +40474,26 @@ msgstr "Tabulas"
 msgid "Tabs"
 msgstr ""
 
+#. Note under the desktop tabs setting when tabs did not start because the local app storage could not be opened.
+#: src/features/user/components/modals/tabs/advanced_settings_tab/AdvancedExperimentalControls.tsx
+msgid "Tabs could not start because Fluxer could not open its storage on this device."
+msgstr "Cilnes nevarēja palaist, jo Fluxer nevarēja atvērt savu krātuvi šajā ierīcē."
+
+#. Note under the desktop tabs setting when tabs did not start because the accounts are not yet in the local app storage.
+#: src/features/user/components/modals/tabs/advanced_settings_tab/AdvancedExperimentalControls.tsx
+msgid "Tabs could not start because your accounts have not finished moving into Fluxer's storage on this device."
+msgstr "Cilnes nevarēja palaist, jo jūsu kontu pārvietošana uz Fluxer krātuvi šajā ierīcē vēl nav pabeigta."
+
+#. Note under the desktop tabs setting when tabs did not start because data from an older app version is still being restored.
+#: src/features/user/components/modals/tabs/advanced_settings_tab/AdvancedExperimentalControls.tsx
+msgid "Tabs could not start because settings from an older version of Fluxer are still waiting to be restored."
+msgstr "Cilnes nevarēja palaist, jo iestatījumi no vecākas Fluxer versijas joprojām gaida atjaunošanu."
+
+#. Note under the desktop tabs setting when tabs did not start because the installed app version has no tabs support.
+#: src/features/user/components/modals/tabs/advanced_settings_tab/AdvancedExperimentalControls.tsx
+msgid "Tabs could not start because this version of Fluxer does not support them yet. Update Fluxer and try again."
+msgstr "Cilnes nevarēja palaist, jo šī Fluxer versija tās vēl neatbalsta. Atjauniniet Fluxer un mēģiniet vēlreiz."
+
 #. Note under the desktop tabs setting when the setting is on but the app started as a single window.
 #: src/features/user/components/modals/tabs/advanced_settings_tab/AdvancedExperimentalControls.tsx
 msgid "Tabs could not start this time. Fluxer will try again the next time it opens."
@@ -50418,3 +50443,18 @@ msgstr "Tuvināt"
 #: src/features/user/components/settings_utils/search_index/KeybindsIndex.ts
 msgid "Zoom out"
 msgstr "Tālināt"
+
+#. Desktop tabs. Menu item that hides the bar of signed-in accounts on the left edge of the window.
+#: src/features/platform/utils/DesktopLocaleBridge.ts
+msgid "Hide account bar"
+msgstr "Paslēpt kontu joslu"
+
+#. Desktop tabs. Menu item that shows the bar of signed-in accounts on the left edge of the window again.
+#: src/features/platform/utils/DesktopLocaleBridge.ts
+msgid "Show account bar"
+msgstr "Rādīt kontu joslu"
+
+#. Keyboard shortcut label for desktop tabs. Shows or hides the bar of signed-in accounts on the left edge of the window.
+#: src/features/input/state/InputKeybind.ts
+msgid "Show or hide account bar"
+msgstr "Rādīt vai paslēpt kontu joslu"

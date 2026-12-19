@@ -12770,11 +12770,6 @@ msgstr "Δεν ήταν δυνατή η συμμετοχή σε αυτήν τη�
 msgid "Couldn't leave group"
 msgstr "Δεν ήταν δυνατή η αποχώρηση από την ομάδα"
 
-#. Error modal body shown when leaving a community fails. Keep the tone plain and specific.
-#: src/features/guild/hooks/useLeaveGuild.tsx
-msgid "Couldn't leave right now. Try again in a moment."
-msgstr "Δεν ήταν δυνατή η αποχώρηση αυτή τη στιγμή. Δοκιμάστε ξανά σε λίγο."
-
 #. Title of the error modal shown when opening the authorized apps management modal fails.
 #: src/features/user/components/modals/tabs/account_security_tab/AccountSecuritySections.tsx
 msgid "Couldn't load authorized apps"
@@ -18614,6 +18609,11 @@ msgstr "Αγαπημένα GIF"
 #: src/features/ui/action_menu/items/ChannelMenuItems.tsx
 msgid "Favorite group DM"
 msgstr "Προσθήκη ομαδικής συνομιλίας στα αγαπημένα"
+
+#. Role description announced for an inline pill that shows a link to saved media sent from the favorites picker. Lowercase.
+#: src/features/messaging/components/markdown/renderers/LinkRenderer.tsx
+msgid "favorite link"
+msgstr "σύνδεσμος από τα αγαπημένα"
 
 #. Desktop tabs. Label of a tab showing favorites.
 #. Name of Favorites, the collection of images, GIFs, videos, stickers and links someone keeps. Used as a tab, a heading and a settings tab.
@@ -28911,6 +28911,11 @@ msgstr "Άνοιγμα {contextName}"
 #: src/features/user/components/profile/VoiceActivityCard.tsx
 msgid "Open {displayName}"
 msgstr "Άνοιγμα {displayName}"
+
+#. Accessible label for an inline pill that shows a link to saved media sent from the favorites picker. filename is the media file name.
+#: src/features/messaging/components/markdown/renderers/LinkRenderer.tsx
+msgid "Open {filename}"
+msgstr "Άνοιγμα {filename}"
 
 #. First install step on Apple devices. host is the new domain. Safari is the browser.
 #: src/features/app/domain_migration/DomainMovedStepsModal.tsx
@@ -40475,6 +40480,26 @@ msgstr "Πίνακες"
 msgid "Tabs"
 msgstr ""
 
+#. Note under the desktop tabs setting when tabs did not start because the local app storage could not be opened.
+#: src/features/user/components/modals/tabs/advanced_settings_tab/AdvancedExperimentalControls.tsx
+msgid "Tabs could not start because Fluxer could not open its storage on this device."
+msgstr "Οι καρτέλες δεν μπόρεσαν να ξεκινήσουν, επειδή το Fluxer δεν μπόρεσε να ανοίξει τον χώρο αποθήκευσής του σε αυτή τη συσκευή."
+
+#. Note under the desktop tabs setting when tabs did not start because the accounts are not yet in the local app storage.
+#: src/features/user/components/modals/tabs/advanced_settings_tab/AdvancedExperimentalControls.tsx
+msgid "Tabs could not start because your accounts have not finished moving into Fluxer's storage on this device."
+msgstr "Οι καρτέλες δεν μπόρεσαν να ξεκινήσουν, επειδή η μεταφορά των λογαριασμών σας στον χώρο αποθήκευσης του Fluxer σε αυτή τη συσκευή δεν έχει ολοκληρωθεί."
+
+#. Note under the desktop tabs setting when tabs did not start because data from an older app version is still being restored.
+#: src/features/user/components/modals/tabs/advanced_settings_tab/AdvancedExperimentalControls.tsx
+msgid "Tabs could not start because settings from an older version of Fluxer are still waiting to be restored."
+msgstr "Οι καρτέλες δεν μπόρεσαν να ξεκινήσουν, επειδή ρυθμίσεις από παλαιότερη έκδοση του Fluxer περιμένουν ακόμη να επαναφερθούν."
+
+#. Note under the desktop tabs setting when tabs did not start because the installed app version has no tabs support.
+#: src/features/user/components/modals/tabs/advanced_settings_tab/AdvancedExperimentalControls.tsx
+msgid "Tabs could not start because this version of Fluxer does not support them yet. Update Fluxer and try again."
+msgstr "Οι καρτέλες δεν μπόρεσαν να ξεκινήσουν, επειδή αυτή η έκδοση του Fluxer δεν τις υποστηρίζει ακόμη. Ενημερώστε το Fluxer και δοκιμάστε ξανά."
+
 #. Note under the desktop tabs setting when the setting is on but the app started as a single window.
 #: src/features/user/components/modals/tabs/advanced_settings_tab/AdvancedExperimentalControls.tsx
 msgid "Tabs could not start this time. Fluxer will try again the next time it opens."
@@ -50424,3 +50449,18 @@ msgstr "Μεγέθυνση"
 #: src/features/user/components/settings_utils/search_index/KeybindsIndex.ts
 msgid "Zoom out"
 msgstr "Σμίκρυνση"
+
+#. Desktop tabs. Menu item that hides the bar of signed-in accounts on the left edge of the window.
+#: src/features/platform/utils/DesktopLocaleBridge.ts
+msgid "Hide account bar"
+msgstr "Απόκρυψη γραμμής λογαριασμών"
+
+#. Desktop tabs. Menu item that shows the bar of signed-in accounts on the left edge of the window again.
+#: src/features/platform/utils/DesktopLocaleBridge.ts
+msgid "Show account bar"
+msgstr "Εμφάνιση γραμμής λογαριασμών"
+
+#. Keyboard shortcut label for desktop tabs. Shows or hides the bar of signed-in accounts on the left edge of the window.
+#: src/features/input/state/InputKeybind.ts
+msgid "Show or hide account bar"
+msgstr "Εμφάνιση ή απόκρυψη γραμμής λογαριασμών"
