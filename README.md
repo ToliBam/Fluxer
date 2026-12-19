@@ -1,5 +1,27 @@
 # Fluxer Tauri
 
+<p align="center">
+  <a href="https://github.com/ToliBam/Fluxer/actions/workflows/release-tauri.yaml?query=branch%3Arelease">
+    <img src="https://github.com/ToliBam/Fluxer/actions/workflows/release-tauri.yaml/badge.svg?branch=release" alt="Release Build" /></a>
+  <a href="https://github.com/ToliBam/Fluxer/actions/workflows/release-tauri.yaml?query=branch%3Adev">
+    <img src="https://github.com/ToliBam/Fluxer/actions/workflows/release-tauri.yaml/badge.svg?branch=dev" alt="Dev Build" /></a>
+  <a href="https://github.com/ToliBam/Fluxer/actions/workflows/validate-commits.yaml?query=branch%3Adev">
+    <img src="https://github.com/ToliBam/Fluxer/actions/workflows/validate-commits.yaml/badge.svg?branch=dev" alt="Commit Validation" /></a>
+  <a href="https://github.com/ToliBam/Fluxer/actions/workflows/sync-upstream.yaml">
+    <img src="https://github.com/ToliBam/Fluxer/actions/workflows/sync-upstream.yaml/badge.svg" alt="Upstream Sync" /></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/ToliBam/Fluxer/releases/latest">
+    <img src="https://img.shields.io/github/v/release/ToliBam/Fluxer?label=Release&color=4641D9" alt="Latest Release" /></a>
+  <a href="https://github.com/ToliBam/Fluxer/releases">
+    <img src="https://img.shields.io/github/v/release/ToliBam/Fluxer?include_prereleases&label=Dev&color=orange" alt="Latest Dev Build" /></a>
+  <a href="https://github.com/ToliBam/Fluxer/releases">
+    <img src="https://img.shields.io/github/downloads/ToliBam/Fluxer/total?label=Downloads&color=brightgreen" alt="Total Downloads" /></a>
+  <a href="./LICENSE">
+    <img src="https://img.shields.io/badge/License-AGPL--3.0--or--later-purple" alt="AGPL-3.0-or-later License" /></a>
+</p>
+
 Легковесный десктопный клиент на базе **Tauri 2.x** вместо Electron для общения в текстовых и голосовых каналах, стриминга экрана и работы с сообществами.
 
 <p align="center">

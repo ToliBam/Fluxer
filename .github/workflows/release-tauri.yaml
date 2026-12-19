@@ -6,6 +6,9 @@ on:
     branches:
       - dev
       - release
+    paths:
+      - 'fluxer_tauri/**'
+      - '!fluxer_tauri/README.md'
   workflow_dispatch:
     inputs:
       channel:
