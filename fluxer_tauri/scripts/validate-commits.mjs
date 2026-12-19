@@ -78,8 +78,13 @@ function formatGuidance() {
 	].join('\n');
 }
 
-function getCommitsInRange(range) {
-	const out = execFileSync('git', ['log', '--format=%H%x1f%B%x1e', range], {
+function getCommitsInRange(range, firstParent = false) {
+	const args = ['log'];
+	if (firstParent) {
+		args.push('--first-parent');
+	}
+	args.push('--format=%H%x1f%B%x1e', range);
+	const out = execFileSync('git', args, {
 		encoding: 'utf8',
 	});
 	return out
@@ -100,6 +105,7 @@ function main() {
 	let msgFile = null;
 	let range = null;
 	let title = null;
+	let firstParent = false;
 
 	for (let i = 0; i < args.length; i++) {
 		if (args[i] === '--msg-file' && args[i + 1]) {
@@ -108,6 +114,8 @@ function main() {
 			range = args[++i];
 		} else if (args[i] === '--title' && args[i + 1] !== undefined) {
 			title = args[++i];
+		} else if (args[i] === '--first-parent') {
+			firstParent = true;
 		} else if (!args[i].startsWith('--') && !msgFile) {
 			msgFile = args[i];
 		}
@@ -131,7 +139,7 @@ function main() {
 	}
 
 	if (range) {
-		const commits = getCommitsInRange(range);
+		const commits = getCommitsInRange(range, firstParent);
 		for (const c of commits) {
 			const res = validateCommitMessage(c.message);
 			if (!res.valid) {

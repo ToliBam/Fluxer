@@ -33,7 +33,19 @@ concurrency:
 jobs:
   meta:
     name: Validate commits & compute version
-    if: ${{ github.event_name == 'workflow_dispatch' || (!contains(github.event.head_commit.message, '[skip ci]') && !startsWith(github.event.head_commit.message, 'chore(sync):')) }}
+    # Build & version only on manual dispatch or real user pushes/merges (never on sync CI / bot commits)
+    if: >-
+      ${{
+        github.event_name == 'workflow_dispatch' ||
+        (
+          github.actor != 'github-actions[bot]' &&
+          github.event.head_commit.author.name != 'github-actions[bot]' &&
+          github.event.head_commit.committer.name != 'github-actions[bot]' &&
+          !contains(github.event.head_commit.message, '[skip ci]') &&
+          !contains(github.event.head_commit.message, '[ci skip]') &&
+          !startsWith(github.event.head_commit.message, 'chore(sync):')
+        )
+      }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -56,7 +68,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-            node fluxer_tauri/scripts/validate-commits.mjs --range "${BEFORE_SHA}..${AFTER_SHA}"
+            node fluxer_tauri/scripts/validate-commits.mjs --first-parent --range "${BEFORE_SHA}..${AFTER_SHA}"
           else
             node fluxer_tauri/scripts/validate-commits.mjs
           fi

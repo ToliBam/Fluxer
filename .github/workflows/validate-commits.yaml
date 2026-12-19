@@ -24,7 +24,19 @@ permissions:
 jobs:
   validate-commits:
     name: Validate Conventional Commits
-    if: ${{ github.event_name == 'pull_request' || (!contains(github.event.head_commit.message, '[skip ci]') && !startsWith(github.event.head_commit.message, 'chore(sync):')) }}
+    # Validate PRs and real user pushes/merges (skip automated upstream sync / bot commits)
+    if: >-
+      ${{
+        github.event_name == 'pull_request' ||
+        (
+          github.actor != 'github-actions[bot]' &&
+          github.event.head_commit.author.name != 'github-actions[bot]' &&
+          github.event.head_commit.committer.name != 'github-actions[bot]' &&
+          !contains(github.event.head_commit.message, '[skip ci]') &&
+          !contains(github.event.head_commit.message, '[ci skip]') &&
+          !startsWith(github.event.head_commit.message, 'chore(sync):')
+        )
+      }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -54,7 +66,7 @@ jobs:
           if [[ "${BEFORE_SHA}" == "0000000000000000000000000000000000000000" ]]; then
             node fluxer_tauri/scripts/validate-commits.mjs
           elif git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-            node fluxer_tauri/scripts/validate-commits.mjs --range "${BEFORE_SHA}..${AFTER_SHA}"
+            node fluxer_tauri/scripts/validate-commits.mjs --first-parent --range "${BEFORE_SHA}..${AFTER_SHA}"
           else
             node fluxer_tauri/scripts/validate-commits.mjs
           fi
