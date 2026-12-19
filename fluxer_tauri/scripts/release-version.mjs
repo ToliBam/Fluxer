@@ -84,7 +84,16 @@ export function applyBump(core, bump) {
 	return {major: core.major, minor: core.minor, patch: core.patch + 1};
 }
 
-export function generateChangelogMarkdown({version, channel, baseTag, commits, repo}) {
+const MAX_UPSTREAM_LINES = 60;
+
+export function generateChangelogMarkdown({
+	version,
+	channel,
+	baseTag,
+	commits,
+	upstreamCommits = [],
+	repo,
+}) {
 	const nonMerge = commits.filter((c) => !c.isMerge);
 	const breaking = [];
 	const features = [];
@@ -137,8 +146,35 @@ export function generateChangelogMarkdown({version, channel, baseTag, commits, r
 		sections.push('### 🔧 Сборка, CI и обслуживание / Build & Chores');
 		sections.push(...chores, '');
 	}
-	if (nonMerge.length === 0) {
+	if (nonMerge.length === 0 && upstreamCommits.length === 0) {
 		sections.push('- Технический выпуск без функциональных изменений / Maintenance build.', '');
+	}
+	if (upstreamCommits.length > 0) {
+		const upLines = upstreamCommits.slice(0, MAX_UPSTREAM_LINES).map((c) => {
+			const shortSha = c.sha.slice(0, 7);
+			const shaLink = repo ? `[${shortSha}](https://github.com/${repo}/commit/${c.sha})` : shortSha;
+			const scopePrefix = c.scope ? `**${c.scope}:** ` : '';
+			return `- ${scopePrefix}${c.description} (${shaLink})`;
+		});
+		if (upstreamCommits.length > MAX_UPSTREAM_LINES) {
+			upLines.push(
+				`- ...и ещё ${upstreamCommits.length - MAX_UPSTREAM_LINES} коммит(ов) (см. полный список изменений ниже).`,
+			);
+		}
+		sections.push('### 🔄 Обновления из основного проекта (upstream)');
+		if (upstreamCommits.length > 15) {
+			sections.push(
+				`<details>`,
+				`<summary>Показать коммиты из upstream (${upstreamCommits.length})</summary>`,
+				'',
+				...upLines,
+				'',
+				`</details>`,
+				'',
+			);
+		} else {
+			sections.push(...upLines, '');
+		}
 	}
 	if (baseTag && repo) {
 		sections.push(`**Полный список изменений / Full Changelog**: https://github.com/${repo}/compare/${baseTag}...tauri-v${version}`);
@@ -232,6 +268,35 @@ function readCommitsSince(baseTag) {
 		.filter((c) => !c.header.startsWith('chore(sync):'));
 }
 
+function readUpstreamCommitsSince(baseTag, ourShaSet) {
+	if (!baseTag || !isAncestor(baseTag)) {
+		return [];
+	}
+	const rangeArgs = [
+		'log',
+		'--no-merges',
+		'--format=%H%x1f%B%x1e',
+		`${baseTag}..HEAD`,
+		'--',
+		'.',
+		':!fluxer_tauri',
+		':!.github',
+		':!AGENTS.md',
+		':!CLAUDE.md',
+		':!README.md',
+	];
+	const out = execFileSync('git', rangeArgs, {cwd: REPO_ROOT, encoding: 'utf8'});
+	return out
+		.split('\x1e')
+		.map((s) => s.trim())
+		.filter(Boolean)
+		.map((entry) => {
+			const sep = entry.indexOf('\x1f');
+			return parseCommit(entry.slice(0, sep).trim(), entry.slice(sep + 1).trim());
+		})
+		.filter((c) => !ourShaSet.has(c.sha) && !c.header.startsWith('chore(sync):'));
+}
+
 function applyVersionToManifests(version, channel) {
 	const pkgPath = path.join(TAURI_ROOT, 'package.json');
 	const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
@@ -318,11 +383,14 @@ function main() {
 
 	const tag = `tauri-v${version}`;
 	const prerelease = channel === 'dev' || version.includes('-');
+	const ourShaSet = new Set(changelogCommits.map((c) => c.sha));
+	const upstreamCommits = readUpstreamCommitsSince(changelogBaseTag, ourShaSet);
 	const changelog = generateChangelogMarkdown({
 		version,
 		channel,
 		baseTag: changelogBaseTag,
 		commits: changelogCommits,
+		upstreamCommits,
 		repo,
 	});
 
@@ -353,6 +421,7 @@ function main() {
 				tag,
 				prerelease,
 				commitsAnalyzed: changelogCommits.length,
+				upstreamCommitsIncluded: upstreamCommits.length,
 			},
 			null,
 			2,
