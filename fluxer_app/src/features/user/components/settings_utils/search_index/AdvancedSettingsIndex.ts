@@ -1,21 +1,59 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import {canToggleDesktopTabs} from '@app/features/desktop_tabs/state/DesktopTabsMode';
+import {
+	canChooseAccountBarIcons,
+	canToggleDesktopTabs,
+	canToggleDesktopTabsFeature,
+	isLocationTabsActive,
+} from '@app/features/desktop_tabs/state/DesktopTabsMode';
 import type {SearchableSettingDescriptor} from '@app/features/user/components/settings_utils/search_index/SearchIndexTypes';
 import {msg} from '@lingui/core/macro';
 
-const DESKTOP_TABS_DESCRIPTOR = msg({
-	message: 'Tabs',
-	comment: 'Settings entry label for the experimental desktop tabs and multiple signed-in accounts.',
-});
-const DESKTOP_TABS_DESCRIPTION_DESCRIPTOR = msg({
-	message:
-		'Open channels and DMs in tabs, and keep several accounts signed in at once, on Fluxer and on other instances. Fluxer restarts to turn this on or off.',
-	comment: 'Settings entry description for desktop tabs. "other instances" means self-hosted Fluxer instances.',
-});
 const MULTIPLE_ACCOUNTS_DESCRIPTOR = msg({
 	message: 'Multiple accounts',
-	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
+	comment: 'Settings entry label for the experimental desktop setting that keeps several accounts signed in at once.',
+});
+const MULTIPLE_ACCOUNTS_DESCRIPTION_DESCRIPTOR = msg({
+	message:
+		'Keep several accounts signed in at once, on Fluxer and on other instances, with an account bar, an account switcher and one inbox for all of them. Fluxer restarts to turn this on or off.',
+	comment:
+		'Settings entry description for the multiple accounts setting on desktop. "other instances" means self-hosted Fluxer instances.',
+});
+const ACCOUNT_BAR_SHOWS_DESCRIPTOR = msg({
+	message: 'Account bar shows',
+	comment:
+		'Settings entry label for choosing whether the desktop account bar shows profile pictures or instance icons.',
+});
+const ACCOUNT_BAR_SHOWS_DESCRIPTION_DESCRIPTOR = msg({
+	message:
+		'Show the profile picture of each account in the account bar, or the icon of the instance it is on. Accounts on the same instance keep a small profile picture.',
+	comment:
+		'Settings entry description for choosing what the desktop account bar shows. "instance" means a Fluxer server, such as fluxer.app or a self-hosted one.',
+});
+const DESKTOP_TABS_DESCRIPTOR = msg({
+	message: 'Tabs',
+	comment: 'Settings entry label for the experimental desktop setting that shows tabs in the window title bar.',
+});
+const DESKTOP_TABS_DESCRIPTION_DESCRIPTOR = msg({
+	message: 'Open channels and DMs in tabs in the title bar.',
+	comment: 'Settings entry description for the desktop tabs setting.',
+});
+const NEW_TABS_OPEN_DESCRIPTOR = msg({
+	message: 'New tabs open',
+	comment: 'Settings entry label for choosing what a new desktop tab shows when it opens.',
+});
+const NEW_TABS_OPEN_DESCRIPTION_DESCRIPTOR = msg({
+	message: 'Choose what the new tab button and its shortcut open.',
+	comment: 'Settings entry description for choosing what a new desktop tab shows when it opens.',
+});
+const BACK_AND_FORWARD_BUTTONS_DESCRIPTOR = msg({
+	message: 'Back and forward buttons',
+	comment:
+		'Settings entry label for the experimental desktop setting that shows back and forward buttons in the title bar.',
+});
+const BACK_AND_FORWARD_BUTTONS_DESCRIPTION_DESCRIPTOR = msg({
+	message: 'Show back and forward buttons in the title bar to move through the places you have visited.',
+	comment: 'Settings entry description for the desktop back and forward buttons setting.',
 });
 
 const UNREAD_BADGE_CUSTOMIZATION_DESCRIPTOR = msg({
@@ -122,14 +160,62 @@ export const advancedSettingsIndex: Array<SearchableSettingDescriptor> = [
 	{
 		id: 'advanced-desktop-tabs',
 		tabType: 'advanced_settings',
-		label: DESKTOP_TABS_DESCRIPTOR,
-		keywords: [MULTIPLE_ACCOUNTS_DESCRIPTOR, EXPERIMENTAL_DESCRIPTOR],
-		description: DESKTOP_TABS_DESCRIPTION_DESCRIPTOR,
+		label: MULTIPLE_ACCOUNTS_DESCRIPTOR,
+		keywords: [EXPERIMENTAL_DESCRIPTOR],
+		description: MULTIPLE_ACCOUNTS_DESCRIPTION_DESCRIPTOR,
 		audience: 'advanced',
 		tags: ['desktop'],
 		addedAt: '2026-12-17T00:00:00.000Z',
 		badges: ['experimental'],
 		isVisible: canToggleDesktopTabs,
+	},
+	{
+		id: 'advanced-account-bar-icons',
+		tabType: 'advanced_settings',
+		label: ACCOUNT_BAR_SHOWS_DESCRIPTOR,
+		keywords: [EXPERIMENTAL_DESCRIPTOR],
+		description: ACCOUNT_BAR_SHOWS_DESCRIPTION_DESCRIPTOR,
+		audience: 'advanced',
+		tags: ['desktop'],
+		addedAt: '2026-12-19T00:00:00.000Z',
+		badges: ['experimental'],
+		isVisible: canChooseAccountBarIcons,
+	},
+	{
+		id: 'advanced-location-tabs',
+		tabType: 'advanced_settings',
+		label: DESKTOP_TABS_DESCRIPTOR,
+		keywords: [EXPERIMENTAL_DESCRIPTOR],
+		description: DESKTOP_TABS_DESCRIPTION_DESCRIPTOR,
+		audience: 'advanced',
+		tags: ['desktop'],
+		addedAt: '2026-12-19T00:00:00.000Z',
+		badges: ['experimental'],
+		isVisible: () => canToggleDesktopTabsFeature('locationTabs'),
+	},
+	{
+		id: 'advanced-new-tab-target',
+		tabType: 'advanced_settings',
+		label: NEW_TABS_OPEN_DESCRIPTOR,
+		keywords: [EXPERIMENTAL_DESCRIPTOR],
+		description: NEW_TABS_OPEN_DESCRIPTION_DESCRIPTOR,
+		audience: 'advanced',
+		tags: ['desktop'],
+		addedAt: '2026-12-19T00:00:00.000Z',
+		badges: ['experimental'],
+		isVisible: isLocationTabsActive,
+	},
+	{
+		id: 'advanced-navigation-bar',
+		tabType: 'advanced_settings',
+		label: BACK_AND_FORWARD_BUTTONS_DESCRIPTOR,
+		keywords: [EXPERIMENTAL_DESCRIPTOR],
+		description: BACK_AND_FORWARD_BUTTONS_DESCRIPTION_DESCRIPTOR,
+		audience: 'advanced',
+		tags: ['desktop'],
+		addedAt: '2026-12-19T00:00:00.000Z',
+		badges: ['experimental'],
+		isVisible: () => canToggleDesktopTabsFeature('navigationBar'),
 	},
 	{
 		id: 'advanced-hide-blocked-messages',

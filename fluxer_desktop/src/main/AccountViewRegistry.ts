@@ -9,6 +9,7 @@ import {
 } from '@electron/common/Constants';
 import {
 	getPrebootTheme,
+	getTabsFeaturesSetting,
 	getTabsRailHiddenSetting,
 	setPrebootTheme,
 	setTabsRailHiddenSetting,
@@ -21,6 +22,7 @@ import {
 	accountRecordMatchesPlan,
 	deletePartitionDirectories,
 	fetchAvatarDataUrl,
+	fetchInstanceIconDataUrl,
 	findOrphanPartitions,
 	isAccountPartition,
 	newAccountPartition,
@@ -152,6 +154,7 @@ interface AccountEntry {
 	switchPrompt: boolean;
 	deferredDelivery: ((contents: Electron.WebContents) => void) | null;
 	theme: string | null;
+	uiScale: number;
 	lastRoute: string | null;
 	tabClosable: boolean;
 	trayState: Partial<TrayRuntimeStatePayload>;
@@ -299,6 +302,8 @@ export class AccountViewRegistry implements TabsViewLookup {
 	>();
 	private nextFlushId = 0;
 	private readonly seededPrivateScopes = new Map<string, Promise<void>>();
+	private readonly instanceIcons = new Map<string, string | null>();
+	private readonly instanceIconFetches = new Set<string>();
 	private window: BrowserWindow | null = null;
 	private frame: AccountViewFrame | null = null;
 	private rail: AccountRail | null = null;
@@ -462,6 +467,7 @@ export class AccountViewRegistry implements TabsViewLookup {
 			railHidden: () => this.railHidden(),
 			toggleRail: () => this.toggleRail(),
 			setOverlayWidth: (width) => this.frame?.setRailOverlayWidth(width),
+			uiScale: () => this.frame?.uiScale ?? 1,
 			theme: () => this.theme(),
 			hostWindow: () => this.window,
 		});
@@ -1027,6 +1033,13 @@ export class AccountViewRegistry implements TabsViewLookup {
 		return true;
 	}
 
+	public reportUiScale(contents: Electron.WebContents, scale: number): void {
+		const entry = this.byContentsId.get(contents.id);
+		if (entry === undefined || entry.removed) return;
+		entry.uiScale = scale;
+		if (entry === this.active) this.frame?.setUiScale(entry.uiScale);
+	}
+
 	public reportLastRoute(contents: Electron.WebContents, routePath: string): void {
 		const entry = this.byContentsId.get(contents.id);
 		if (entry !== undefined && entry.kind === 'bound') entry.lastRoute = routePath;
@@ -1197,6 +1210,7 @@ export class AccountViewRegistry implements TabsViewLookup {
 			switchPrompt: false,
 			deferredDelivery: null,
 			theme: null,
+			uiScale: 1,
 			lastRoute: null,
 			tabClosable: false,
 			trayState: {},
@@ -1230,6 +1244,7 @@ export class AccountViewRegistry implements TabsViewLookup {
 			this.loadEntry(entry);
 		}
 		this.syncRail();
+		this.frame.setUiScale(entry.uiScale);
 		this.frame.show(entry.view, entry.phase === 'crashed');
 		if (entry.kind === 'bound') {
 			this.persist();
@@ -1821,6 +1836,31 @@ export class AccountViewRegistry implements TabsViewLookup {
 			});
 	}
 
+	private refreshInstanceIcons(): void {
+		if (getTabsFeaturesSetting().railInstanceIcons !== true) return;
+		for (const entry of this.boundEntries()) {
+			const instanceKey = accountKeyInstance(entry.accountKey as string);
+			if (instanceKey === null || this.instanceIcons.has(instanceKey) || this.instanceIconFetches.has(instanceKey)) {
+				continue;
+			}
+			this.instanceIconFetches.add(instanceKey);
+			void getDesktopLocalAppProtocol()
+				.resolvePlanForRoute(instanceKey)
+				.then((plan) => (plan?.iconUrl == null ? null : fetchInstanceIconDataUrl(plan.iconUrl)))
+				.catch(() => null)
+				.then((dataUrl) => {
+					this.instanceIconFetches.delete(instanceKey);
+					this.instanceIcons.set(instanceKey, dataUrl);
+					this.publishRail();
+				});
+		}
+	}
+
+	private instanceIconOf(entry: AccountEntry): string | null {
+		const instanceKey = entry.accountKey === null ? null : accountKeyInstance(entry.accountKey);
+		return instanceKey === null ? null : (this.instanceIcons.get(instanceKey) ?? null);
+	}
+
 	private theme(): string {
 		return this.active?.theme ?? getPrebootTheme() ?? 'dark';
 	}
@@ -1845,6 +1885,7 @@ export class AccountViewRegistry implements TabsViewLookup {
 				selfHosted: label?.selfHosted ?? false,
 				groupKey: this.groupKeyOf(entry),
 				avatarDataUrl: entry.avatarDataUrl,
+				instanceIconDataUrl: this.instanceIconOf(entry),
 				unread: counts.unread,
 				mentions: counts.mentions,
 				voiceSince: this.lease.holderSince(entry.viewId),
@@ -1881,7 +1922,8 @@ export class AccountViewRegistry implements TabsViewLookup {
 		holdAccountEngineShellAccounts(accountKeys);
 	}
 
-	private publishRail(): void {
+	public publishRail(): void {
+		this.refreshInstanceIcons();
 		this.rail?.publish();
 	}
 

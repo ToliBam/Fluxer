@@ -14,6 +14,7 @@ import type {
 	DesktopWindowBehaviorSettings,
 	MonochromeTrayIconTone,
 } from '@electron/common/Types';
+import type {DesktopTabsFeature, DesktopTabsFeatures} from '@fluxer/desktop_ipc/src/DesktopTabsContract';
 import {
 	type InstanceProductNameReport,
 	readInstanceProductNameReport,
@@ -43,6 +44,9 @@ interface DesktopConfig extends Record<string, unknown> {
 	mac_screen_recording_requested?: boolean;
 	tabs_enabled?: boolean;
 	tabs_rail_hidden?: boolean;
+	location_tabs_enabled?: boolean;
+	navigation_bar_enabled?: boolean;
+	rail_instance_icons?: boolean;
 }
 
 interface PersistedInstanceProductName {
@@ -372,6 +376,9 @@ function sanitizeDesktopConfig(value: unknown): DesktopConfig {
 	} else {
 		delete nextConfig.tabs_rail_hidden;
 	}
+	if (typeof value.location_tabs_enabled !== 'boolean') delete nextConfig.location_tabs_enabled;
+	if (typeof value.navigation_bar_enabled !== 'boolean') delete nextConfig.navigation_bar_enabled;
+	if (typeof value.rail_instance_icons !== 'boolean') delete nextConfig.rail_instance_icons;
 	if (Array.isArray(value.theme_allowed_local_files)) {
 		nextConfig.theme_allowed_local_files = value.theme_allowed_local_files.filter(
 			(item): item is string => typeof item === 'string' && item.trim().length > 0,
@@ -534,6 +541,8 @@ export function loadDesktopConfig(userDataPath: string): void {
 	} catch (error) {
 		log.error('Failed to load desktop config:', error);
 	}
+	config.location_tabs_enabled ??= config.tabs_enabled === true;
+	config.navigation_bar_enabled ??= config.tabs_enabled === true;
 }
 
 export function getLegacyAppOrigin(): string {
@@ -721,6 +730,29 @@ export function setTabsEnabledSetting(enabled: boolean): void {
 	} else {
 		delete config.tabs_enabled;
 	}
+	saveDesktopConfig();
+}
+
+export function getTabsFeaturesSetting(): DesktopTabsFeatures {
+	return {
+		locationTabs: config.location_tabs_enabled === true,
+		navigationBar: config.navigation_bar_enabled === true,
+		railInstanceIcons: config.rail_instance_icons === true,
+	};
+}
+
+const TABS_FEATURE_CONFIG_KEYS = Object.freeze({
+	locationTabs: 'location_tabs_enabled',
+	navigationBar: 'navigation_bar_enabled',
+	railInstanceIcons: 'rail_instance_icons',
+} as const satisfies Record<DesktopTabsFeature, keyof DesktopConfig>);
+
+export function setTabsFeatureSetting(feature: DesktopTabsFeature, enabled: boolean): void {
+	const key = TABS_FEATURE_CONFIG_KEYS[feature];
+	if (config[key] === enabled) {
+		return;
+	}
+	config[key] = enabled;
 	saveDesktopConfig();
 }
 

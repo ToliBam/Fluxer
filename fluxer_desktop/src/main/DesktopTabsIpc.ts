@@ -1,25 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import {getTabsEnabledSetting, setTabsEnabledSetting} from '@electron/common/DesktopConfig';
+import {
+	getTabsEnabledSetting,
+	getTabsFeaturesSetting,
+	setTabsEnabledSetting,
+	setTabsFeatureSetting,
+} from '@electron/common/DesktopConfig';
 import {createChildLogger} from '@electron/common/Logger';
 import {type AccountViewRegistry, getAccountViewRegistry} from '@electron/main/AccountViewRegistry';
 import {readAccountRoute, readChannelAck, registerDesktopTabsSearchAnswers} from '@electron/main/DesktopTabsSearch';
+import {createApplicationMenu, noteSingleWindowTabClosable} from '@electron/main/Menu';
 import {
 	isPrivilegedRendererDocumentSender,
 	requirePrivilegedRendererDocumentSender,
 } from '@electron/main/PrivilegedRendererDocuments';
 import {getTabsRefusal, resolveTabsModeAfterFirstImport} from '@electron/main/TabsMode';
+import {sendToAppContentsOf} from '@electron/main/TabsViewLookup';
 import {relaunchAndExit} from '@electron/main/Troubleshooting';
+import {applyTitlebarScale, getMainWindow} from '@electron/main/Window';
 import {
 	DESKTOP_TABS_CHANNELS,
 	type DesktopTabsFocusTarget,
 	type DesktopTabsMode,
+	isDesktopTabsFeature,
 } from '@fluxer/desktop_ipc/src/DesktopTabsContract';
 import {ipcMain} from 'electron';
 
 const log = createChildLogger('DesktopTabsIpc');
 
 const MAX_SLOT = 9;
+const UI_SCALE_MIN = 0.5;
+const UI_SCALE_MAX = 2;
 
 function readFocusTarget(value: unknown): DesktopTabsFocusTarget | null {
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
@@ -111,6 +122,21 @@ export function registerDesktopTabsIpc(): void {
 		relaunchAndExit();
 		return true;
 	});
+	ipcMain.on(DESKTOP_TABS_CHANNELS.getFeatures, (event) => {
+		event.returnValue = getTabsFeaturesSetting();
+	});
+	ipcMain.handle(DESKTOP_TABS_CHANNELS.setFeature, (event, feature: unknown, enabled: unknown) => {
+		requirePrivilegedRendererDocumentSender(event, DESKTOP_TABS_CHANNELS.setFeature);
+		if (!isDesktopTabsFeature(feature) || typeof enabled !== 'boolean') {
+			throw new TypeError('Only a known tabs feature can be turned on or off');
+		}
+		setTabsFeatureSetting(feature, enabled);
+		log.info('Tabs feature setting changed', {feature, enabled});
+		const mainWindow = getMainWindow();
+		if (mainWindow !== null) sendToAppContentsOf(mainWindow, DESKTOP_TABS_CHANNELS.features, getTabsFeaturesSetting());
+		getAccountViewRegistry()?.publishRail();
+		createApplicationMenu();
+	});
 	ipcMain.on(DESKTOP_TABS_CHANNELS.storageImportCommitted, (event) => {
 		if (getAccountViewRegistry() !== null || !isPrivilegedRendererDocumentSender(event)) return;
 		void resolveTabsModeAfterFirstImport()
@@ -161,7 +187,23 @@ export function registerDesktopTabsIpc(): void {
 		getAccountViewRegistry()?.voiceAck(event.sender, gen);
 	});
 	ipcMain.on(DESKTOP_TABS_CHANNELS.tabClosable, (event, closable: unknown) => {
-		getAccountViewRegistry()?.noteTabClosable(event.sender, closable === true);
+		const registry = getAccountViewRegistry();
+		if (registry !== null) {
+			registry.noteTabClosable(event.sender, closable === true);
+			return;
+		}
+		if (event.sender === getMainWindow()?.webContents) noteSingleWindowTabClosable(closable === true);
+	});
+	ipcMain.on(DESKTOP_TABS_CHANNELS.uiScale, (event, value: unknown) => {
+		if (typeof value !== 'number' || !Number.isFinite(value) || !isPrivilegedRendererDocumentSender(event)) return;
+		const scale = Math.max(UI_SCALE_MIN, Math.min(UI_SCALE_MAX, value));
+		const registry = getAccountViewRegistry();
+		if (registry !== null) {
+			registry.reportUiScale(event.sender, scale);
+			return;
+		}
+		const mainWindow = getMainWindow();
+		if (mainWindow !== null && event.sender === mainWindow.webContents) applyTitlebarScale(mainWindow, scale);
 	});
 	registerDesktopTabsSearchAnswers();
 	ipcMain.handle(DESKTOP_TABS_CHANNELS.search, async (event, request: unknown) => {

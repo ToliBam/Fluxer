@@ -6,7 +6,7 @@ import {createChildLogger} from '@electron/common/Logger';
 import {installShellSession} from '@electron/main/AccountViewSession';
 import {getDesktopDistributionPath} from '@electron/main/DesktopDistributionPath';
 import {t} from '@electron/main/MainI18n';
-import {closeWindowFromUser, getActiveUseNativeTitleBar} from '@electron/main/Window';
+import {applyTitlebarScale, closeWindowFromUser, getActiveUseNativeTitleBar} from '@electron/main/Window';
 import {isWindowShown} from '@electron/main/WindowShown';
 import {DESKTOP_TABS_RAIL_DOCUMENT} from '@fluxer/desktop_ipc/src/DesktopTabsContract';
 import {
@@ -163,6 +163,7 @@ export class AccountViewFrame {
 	private activeView: WebContentsView | null = null;
 	private railVisible = false;
 	private railOverlayWidth = 0;
+	private scale = 1;
 	private railCrashTimes: Array<number> = [];
 	private crashVisible = false;
 
@@ -199,21 +200,16 @@ export class AccountViewFrame {
 			log.warn('The account rail renderer stopped, reloading only the rail', {reason: details.reason});
 			if (!railContents.isDestroyed()) railContents.reload();
 		});
-		railContents.on('did-finish-load', () => this.deps.onRailReady(railContents));
+		railContents.on('did-finish-load', () => {
+			railContents.setZoomFactor(this.scale);
+			this.deps.onRailReady(railContents);
+		});
 		void railContents.loadURL(`${DESKTOP_APP_URL}${DESKTOP_TABS_RAIL_DOCUMENT}`).catch((error: unknown) => {
 			log.error('Failed to load the account rail', {error});
 		});
-		window.on('resize', () => this.layout());
-		window.on('maximize', () => {
-			this.layout();
-			this.refreshCrashPanel();
-		});
-		window.on('unmaximize', () => {
-			this.layout();
-			this.refreshCrashPanel();
-		});
-		window.on('enter-full-screen', () => this.layout());
-		window.on('leave-full-screen', () => this.layout());
+		window.contentView.on('bounds-changed', () => this.layout());
+		window.on('maximize', () => this.refreshCrashPanel());
+		window.on('unmaximize', () => this.refreshCrashPanel());
 		window.on('focus', () => {
 			if (this.activeView !== null && !this.activeView.webContents.isDestroyed()) {
 				this.activeView.webContents.focus();
@@ -223,6 +219,22 @@ export class AccountViewFrame {
 
 	public get railContents(): Electron.WebContents {
 		return this.railView.webContents;
+	}
+
+	public get uiScale(): number {
+		return this.scale;
+	}
+
+	public setUiScale(scale: number): void {
+		if (this.scale === scale) return;
+		this.scale = scale;
+		if (!this.railView.webContents.isDestroyed()) this.railView.webContents.setZoomFactor(scale);
+		applyTitlebarScale(this.window, scale);
+		this.layout();
+	}
+
+	private railWidth(): number {
+		return this.railVisible ? Math.round(RAIL_WIDTH * this.scale) : 0;
 	}
 
 	public isRailVisible(): boolean {
@@ -354,10 +366,11 @@ export class AccountViewFrame {
 
 	private layout(): void {
 		if (this.window.isDestroyed()) return;
-		const {width, height} = this.window.getContentBounds();
-		const left = this.railVisible ? RAIL_WIDTH : 0;
+		const {width, height} = this.window.contentView.getBounds();
+		const left = this.railWidth();
 		if (this.railVisible) {
-			this.railView.setBounds({x: 0, y: 0, width: Math.min(width, RAIL_WIDTH + this.railOverlayWidth), height});
+			const overlayWidth = Math.ceil(this.railOverlayWidth * this.scale);
+			this.railView.setBounds({x: 0, y: 0, width: Math.min(width, left + overlayWidth), height});
 		}
 		const contentBounds = {x: left, y: 0, width: Math.max(0, width - left), height};
 		this.activeView?.setBounds(contentBounds);
@@ -369,8 +382,8 @@ export class AccountViewFrame {
 
 	public fitBackgroundView(view: WebContentsView): void {
 		if (this.window.isDestroyed() || view === this.activeView) return;
-		const {width, height} = this.window.getContentBounds();
-		const left = this.railVisible ? RAIL_WIDTH : 0;
+		const {width, height} = this.window.contentView.getBounds();
+		const left = this.railWidth();
 		view.setBounds({x: left, y: 0, width: Math.max(0, width - left), height});
 	}
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import Config from '@app/features/app/config/Config';
 import {runtimeInstanceKey} from '@app/features/app/state/InstanceSnapshotStore';
 import type {
 	AccountRekeyTarget,
@@ -19,6 +20,7 @@ import {getDesktopStorageAPI} from '@app/features/platform/state/DesktopPersiste
 import {
 	buildLegacyAppStorageMigrationPlan,
 	completedLegacyAppStorageMigrationMarker,
+	isStorableAppStorageKey,
 	type LegacyContentCarry,
 	resolveLegacyContentCarry,
 } from '@app/features/platform/state/LegacyAppStorageMigration';
@@ -49,6 +51,8 @@ import {
 const logger = new Logger('DesktopLegacyImport');
 
 const DESKTOP_LEGACY_IMPORT_MAX_FAILURES = 10;
+
+const DESKTOP_LEGACY_IMPORT_FAILURE_REASON_MAX_LENGTH = 1024;
 
 const LEGACY_CORPUS_STAMP = 0;
 
@@ -119,8 +123,25 @@ function parseFailureCount(value: string | null): number {
 	if (value == null) {
 		return 0;
 	}
-	const parsed = Number(value);
-	return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(value);
+	} catch {
+		return 0;
+	}
+	if (typeof parsed !== 'object' || parsed === null) {
+		return 0;
+	}
+	const {build, count} = parsed as {build?: unknown; count?: unknown};
+	if (build !== Config.BUILD_VERSION || typeof count !== 'number') {
+		return 0;
+	}
+	return Number.isSafeInteger(count) && count > 0 ? count : 0;
+}
+
+function describeFailure(error: unknown): string {
+	const text = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+	return text.slice(0, DESKTOP_LEGACY_IMPORT_FAILURE_REASON_MAX_LENGTH);
 }
 
 function toDesktopAccountRecord(account: KeyedStoredAccount): DesktopStoreJSONObject {
@@ -344,8 +365,16 @@ async function buildDesktopEntryImportPlan(
 			updatedAt: LEGACY_CORPUS_STAMP,
 		});
 	}
+	let unstorableKeys = plan.unstorableKeys;
 	for (const [identity, entry] of await loadWebEntries(request.webBackend, scopes)) {
-		staged.set(identity, entry);
+		if (isStorableAppStorageKey(entry.key)) {
+			staged.set(identity, entry);
+		} else {
+			unstorableKeys += 1;
+		}
+	}
+	if (unstorableKeys > 0) {
+		logger.warn(`Skipping ${unstorableKeys} legacy storage entries whose key the desktop store cannot hold`);
 	}
 	const marker = completedLegacyAppStorageMigrationMarker({...carry, contentScope: plan.contentScope});
 	const markerIdentity = entryIdentity(marker.scope, marker.key);
@@ -482,9 +511,10 @@ export async function resetDesktopLegacyImportCandidate(request: DesktopLegacyIm
 	await request.storage.setMarker(marker.key, marker.value);
 }
 
-async function writeFailureCount(storage: DesktopStorageAPI, failures: number): Promise<void> {
+async function writeFailureCount(storage: DesktopStorageAPI, failures: number, reason: string | null): Promise<void> {
+	const marker = {build: Config.BUILD_VERSION, count: failures, reason};
 	try {
-		await storage.setMarker(DESKTOP_LEGACY_IMPORT_FAILURE_MARKER_KEY, String(failures));
+		await storage.setMarker(DESKTOP_LEGACY_IMPORT_FAILURE_MARKER_KEY, JSON.stringify(marker));
 	} catch (error) {
 		logger.warn('Failed to record the desktop import failure count', error);
 	}
@@ -585,7 +615,9 @@ export async function runDesktopLegacyImport(request: DesktopLegacyImportRequest
 		deferredAccounts = context.deferredAccounts.length;
 		if (deferredAccounts > 0) {
 			if (failures >= DESKTOP_LEGACY_IMPORT_MAX_FAILURES) {
-				logger.error(`The desktop import failed ${failures} times, serving this install from the web backend`);
+				logger.error(
+					`The desktop import failed ${failures} times on build ${Config.BUILD_VERSION}, serving this install from the web backend until the next build`,
+				);
 				return refused(DesktopLegacyImportRefusal.STICKY_FALLBACK, phase, failures, deferredAccounts);
 			}
 			const staged = await stageDeferredDesktopImport(request, context);
@@ -608,7 +640,9 @@ export async function runDesktopLegacyImport(request: DesktopLegacyImportRequest
 			replaceEntries = true;
 		}
 		if (failures >= DESKTOP_LEGACY_IMPORT_MAX_FAILURES) {
-			logger.error(`The desktop import failed ${failures} times, serving this install from the web backend`);
+			logger.error(
+				`The desktop import failed ${failures} times on build ${Config.BUILD_VERSION}, serving this install from the web backend until the next build`,
+			);
 			return refused(DesktopLegacyImportRefusal.STICKY_FALLBACK, phase, failures, deferredAccounts);
 		}
 		await pruneUnexpectedDesktopAccounts(
@@ -630,7 +664,7 @@ export async function runDesktopLegacyImport(request: DesktopLegacyImportRequest
 			context.accounts.map((account) => account.storageKey),
 		);
 		if (failures > 0) {
-			await writeFailureCount(request.storage, 0);
+			await writeFailureCount(request.storage, 0, null);
 		}
 		return {
 			status: DesktopLegacyImportStatus.IMPORTED,
@@ -654,7 +688,7 @@ export async function runDesktopLegacyImport(request: DesktopLegacyImportRequest
 		}
 		const nextFailures = failureCountRead ? failures + 1 : failures;
 		if (failureCountRead) {
-			await writeFailureCount(request.storage, nextFailures);
+			await writeFailureCount(request.storage, nextFailures, describeFailure(error));
 		}
 		return {
 			status: DesktopLegacyImportStatus.FAILED,

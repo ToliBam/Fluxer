@@ -6,6 +6,9 @@ export const DESKTOP_TABS_CHANNELS = Object.freeze({
 	getMode: 'desktop-tabs:get-mode',
 	getEnabledSetting: 'desktop-tabs:get-enabled-setting',
 	setEnabled: 'desktop-tabs:set-enabled',
+	getFeatures: 'desktop-tabs:get-features',
+	setFeature: 'desktop-tabs:set-feature',
+	features: 'desktop-tabs:features',
 	focusAccount: 'desktop-tabs:focus-account',
 	addAccount: 'desktop-tabs:add-account',
 	showAccountsMenu: 'desktop-tabs:show-accounts-menu',
@@ -21,6 +24,7 @@ export const DESKTOP_TABS_CHANNELS = Object.freeze({
 	flush: 'desktop-tabs:flush',
 	flushDone: 'desktop-tabs:flush-done',
 	tabClosable: 'desktop-tabs:tab-closable',
+	uiScale: 'desktop-tabs:ui-scale',
 	search: 'desktop-tabs:search',
 	searchRequest: 'desktop-tabs:search-request',
 	searchAnswer: 'desktop-tabs:search-answer',
@@ -116,6 +120,28 @@ export type DesktopTabsFocusTarget =
 	| {readonly mention: 'next'}
 	| {readonly rail: true};
 
+export interface DesktopTabsFeatures {
+	readonly locationTabs: boolean;
+	readonly navigationBar: boolean;
+	readonly railInstanceIcons?: boolean;
+}
+
+export type DesktopTabsFeature = keyof DesktopTabsFeatures;
+
+export function isDesktopTabsFeature(value: unknown): value is DesktopTabsFeature {
+	return value === 'locationTabs' || value === 'navigationBar' || value === 'railInstanceIcons';
+}
+
+export function readDesktopTabsFeatures(value: unknown): DesktopTabsFeatures | null {
+	if (typeof value !== 'object' || value === null) return null;
+	const record = value as Record<string, unknown>;
+	return {
+		locationTabs: record.locationTabs === true,
+		navigationBar: record.navigationBar === true,
+		railInstanceIcons: record.railInstanceIcons === true,
+	};
+}
+
 export interface DesktopTabsLayout {
 	readonly railVisible: boolean;
 	readonly railHidden: boolean;
@@ -193,6 +219,9 @@ export interface DesktopTabsAPI {
 	getMode: () => DesktopTabsMode;
 	getEnabledSetting: () => boolean;
 	setEnabled: (enabled: boolean) => Promise<boolean>;
+	getFeatures?: () => DesktopTabsFeatures;
+	setFeature?: (feature: DesktopTabsFeature, enabled: boolean) => Promise<void>;
+	onFeatures?: (callback: (features: DesktopTabsFeatures) => void) => () => void;
 	focusAccount: (target: DesktopTabsFocusTarget) => void;
 	addAccount: () => void;
 	showAccountsMenu: () => void;
@@ -203,6 +232,7 @@ export interface DesktopTabsAPI {
 	onRoute: (callback: (route: DesktopTabsRoute) => void) => () => void;
 	onFlush: (callback: () => Promise<void> | void) => () => void;
 	reportTabClosable: (closable: boolean) => void;
+	reportUiScale?: (scale: number) => void;
 	search: (request: DesktopTabsSearchRequest) => Promise<ReadonlyArray<DesktopTabsSearchAccount>>;
 	onSearch: (
 		answer: (request: DesktopTabsAnswerRequest) => DesktopTabsSearchAnswer | Promise<DesktopTabsSearchAnswer>,
@@ -239,6 +269,7 @@ export interface DesktopRailEntry {
 	readonly selfHosted: boolean;
 	readonly groupKey: string;
 	readonly avatarDataUrl: string | null;
+	readonly instanceIconDataUrl: string | null;
 	readonly unread: boolean;
 	readonly mentions: number;
 	readonly voiceSince: number | null;
@@ -264,6 +295,7 @@ export interface DesktopRailState {
 	readonly entries: ReadonlyArray<DesktopRailEntry>;
 	readonly theme: string;
 	readonly direction: 'ltr' | 'rtl';
+	readonly instanceIcons: boolean;
 	readonly labels: DesktopRailLabels;
 }
 
