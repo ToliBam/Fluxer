@@ -16,7 +16,6 @@ import {
 	PlutoniumButtonControl,
 	ShowNekoControl,
 	VoiceChannelJoinBehaviorControl,
-	WindowsFluxerSansControl,
 } from '@app/features/user/components/modals/tabs/advanced_settings_tab/AdvancedAppearanceControls';
 import {
 	AutoSendGifsControl,
@@ -30,7 +29,6 @@ import {
 	MessageActionBarControl,
 	PreuploadMessageAttachmentsControl,
 	ReverseImageSearchControl,
-	SaveGifFavoritesControl,
 	ScrollToBottomOnSendControl,
 	SearchEnginesControl,
 	SequentialFileSendControl,
@@ -47,6 +45,8 @@ import {
 	SourceMapsControl,
 } from '@app/features/user/components/modals/tabs/advanced_settings_tab/AdvancedDesktopControls';
 import {
+	DesktopTabsControl,
+	DesktopTabsStartNote,
 	ExpressionCloneShortcutsControl,
 	HideBlockedMessagesControl,
 	UnreadBadgeCustomizationControl,
@@ -66,7 +66,6 @@ import type {SearchableSettingItem} from '@app/features/user/components/settings
 import {observer} from 'mobx-react-lite';
 
 export const DIRECT_CONTROL_ITEM_IDS = new Set([
-	'advanced-windows-fluxer-sans',
 	'accessibility-text-selection',
 	'accessibility-video-seek-thumbnails',
 	'accessibility-smooth-scrolling',
@@ -80,7 +79,6 @@ export const DIRECT_CONTROL_ITEM_IDS = new Set([
 	'appearance-show-plutonium-button',
 	'appearance-show-download-button',
 	'chat-settings-auto-send-gifs',
-	'chat-settings-save-gif-favorites',
 	'chat-settings-message-action-bar',
 	'chat-settings-media-buttons',
 	'chat-settings-strip-tracking',
@@ -107,6 +105,7 @@ export const DIRECT_CONTROL_ITEM_IDS = new Set([
 	'voice-video-screen-share-encoder-controls',
 	'advanced-unread-badge-customization',
 	'advanced-expression-clone-shortcuts',
+	'advanced-desktop-tabs',
 	'advanced-hide-blocked-messages',
 	'client-developer-mode',
 	'accessibility-stay-interactive-unfocused',
@@ -122,7 +121,6 @@ export const FULL_WIDTH_CONTROL_ITEM_IDS = new Set([
 ]);
 
 export const COMPACT_SWITCH_CONTROL_ITEM_IDS = new Set([
-	'advanced-windows-fluxer-sans',
 	'accessibility-text-selection',
 	'accessibility-video-seek-thumbnails',
 	'accessibility-smooth-scrolling',
@@ -135,7 +133,6 @@ export const COMPACT_SWITCH_CONTROL_ITEM_IDS = new Set([
 	'appearance-show-plutonium-button',
 	'appearance-show-download-button',
 	'chat-settings-auto-send-gifs',
-	'chat-settings-save-gif-favorites',
 	'chat-settings-strip-tracking',
 	'chat-settings-trust-domains',
 	'chat-settings-convert-emoticons',
@@ -152,6 +149,7 @@ export const COMPACT_SWITCH_CONTROL_ITEM_IDS = new Set([
 	'voice-video-screen-share-hevc-opt-in',
 	'advanced-unread-badge-customization',
 	'advanced-expression-clone-shortcuts',
+	'advanced-desktop-tabs',
 	'advanced-hide-blocked-messages',
 	'client-developer-mode',
 	'accessibility-stay-interactive-unfocused',
@@ -161,12 +159,19 @@ export const COMPACT_SWITCH_CONTROL_ITEM_IDS = new Set([
 	'desktop-source-maps',
 ]);
 
+export function AdvancedSettingNote({item, className}: {item: SearchableSettingItem; className: string}) {
+	if (item.id === 'advanced-desktop-tabs')
+		return (
+			<DesktopTabsStartNote
+				className={className}
+				data-flx="user.advanced-setting-direct-controls.advanced-setting-note.desktop-tabs-start-note"
+			/>
+		);
+	return null;
+}
+
 export const AdvancedSettingControl = observer(({item}: {item: SearchableSettingItem}) => {
 	switch (item.id) {
-		case 'advanced-windows-fluxer-sans':
-			return (
-				<WindowsFluxerSansControl data-flx="user.advanced-setting-direct-controls.advanced-setting-control.windows-fluxer-sans-control" />
-			);
 		case 'accessibility-text-selection':
 			return (
 				<TextSelectionControl data-flx="user.advanced-setting-direct-controls.advanced-setting-control.text-selection-control" />
@@ -218,10 +223,6 @@ export const AdvancedSettingControl = observer(({item}: {item: SearchableSetting
 		case 'chat-settings-auto-send-gifs':
 			return (
 				<AutoSendGifsControl data-flx="user.advanced-setting-direct-controls.advanced-setting-control.auto-send-gifs-control" />
-			);
-		case 'chat-settings-save-gif-favorites':
-			return (
-				<SaveGifFavoritesControl data-flx="user.advanced-setting-direct-controls.advanced-setting-control.save-gif-favorites-control" />
 			);
 		case 'chat-settings-message-action-bar':
 			return (
@@ -350,6 +351,10 @@ export const AdvancedSettingControl = observer(({item}: {item: SearchableSetting
 		case 'advanced-expression-clone-shortcuts':
 			return (
 				<ExpressionCloneShortcutsControl data-flx="user.advanced-setting-direct-controls.advanced-setting-control.expression-clone-shortcuts-control" />
+			);
+		case 'advanced-desktop-tabs':
+			return (
+				<DesktopTabsControl data-flx="user.advanced-setting-direct-controls.advanced-setting-control.desktop-tabs-control" />
 			);
 		case 'advanced-hide-blocked-messages':
 			return (

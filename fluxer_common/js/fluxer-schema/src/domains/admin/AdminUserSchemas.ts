@@ -17,6 +17,7 @@ import {
 	SkippedNetworkBlock,
 } from '@fluxer/schema/src/domains/admin/EnforcementSchemas';
 import {AdminProfileBadgeResponse} from '@fluxer/schema/src/domains/user/ProfileBadgeSchemas';
+import {HarvestStatusResponseSchema} from '@fluxer/schema/src/domains/user/UserHarvestSchemas';
 import {CustomStatusResponse} from '@fluxer/schema/src/domains/user/UserResponseSchemas';
 import {CalendarDateType} from '@fluxer/schema/src/primitives/DateValidators';
 import {createQueryIntegerType, QueryBooleanType} from '@fluxer/schema/src/primitives/QueryValidators';
@@ -38,6 +39,26 @@ const DeletionReasonCodeType = createInt32EnumType(
 	'Reason the account was scheduled for deletion',
 	'DeletionReasonCode',
 );
+
+const AdminEmailBounceResponse = z.object({
+	bounced_at: z
+		.string()
+		.nullable()
+		.describe('ISO 8601 timestamp of the bounce, null for bounces recorded before the time was kept'),
+	reason: z
+		.string()
+		.nullable()
+		.describe('How the bounce was classified: no_such_user, disabled_account, bad_domain or suppressed'),
+	provider: z.enum(['sweego', 'sendgrid']).nullable().describe('The mail provider that reported the bounce'),
+	details: z
+		.string()
+		.nullable()
+		.describe('The rejection text from the provider, shortened and without email addresses'),
+	delivered_after_bounce_at: z
+		.string()
+		.nullable()
+		.describe('ISO 8601 timestamp of a delivery to the address after the bounce, which cleared the bounce'),
+});
 
 export const UserAdminResponseSchema = z.object({
 	id: SnowflakeStringType,
@@ -61,6 +82,9 @@ export const UserAdminResponseSchema = z.object({
 	email: z.string().nullable(),
 	email_verified: z.boolean(),
 	email_bounced: z.boolean(),
+	email_bounce: AdminEmailBounceResponse.nullable().describe(
+		'The last recorded bounce of the email address, null when none is recorded or without the email view permission',
+	),
 	date_of_birth: z.string().nullable(),
 	locale: z.string().nullable(),
 	premium_type: Int32Type.nullable(),
@@ -771,3 +795,12 @@ export const AdminUserMessageDeletionRequest = z.object({
 });
 
 export type AdminUserMessageDeletionRequest = z.infer<typeof AdminUserMessageDeletionRequest>;
+
+export const AdminUserDataPackageListResponse = z.object({
+	data_packages: z
+		.array(HarvestStatusResponseSchema)
+		.max(5)
+		.describe('The most recent data packages of the user, newest first'),
+});
+
+export type AdminUserDataPackageListResponse = z.infer<typeof AdminUserDataPackageListResponse>;

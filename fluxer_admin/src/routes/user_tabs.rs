@@ -12,6 +12,7 @@ use crate::{
     templates::{
         components::audit_logs_for_target::audit_logs_for_target, pages::user_detail_tabs as tabs,
     },
+    utils::snowflake::is_snowflake,
 };
 
 pub struct TabQuery {
@@ -226,7 +227,14 @@ pub async fn render(
                 network_candidates: network_candidates.as_ref(),
                 ip_block_exemption: ip_block_exemption.as_ref(),
                 prefill: tabs::moderation::DecisionPrefill {
-                    report_ids: query.report_id.iter().cloned().collect(),
+                    report_ids: query
+                        .report_id
+                        .iter()
+                        .flat_map(|ids| ids.split(','))
+                        .map(str::trim)
+                        .filter(|id| is_snowflake(id))
+                        .map(str::to_owned)
+                        .collect(),
                     messages: query.message.iter().cloned().collect(),
                 },
             };
@@ -419,6 +427,14 @@ pub async fn render_account(
     } else {
         None
     };
+    let data_packages = if acl::has_permission(options.admin_acls, acl::USER_LOOKUP) {
+        client
+            .list_data_packages(user_id)
+            .await
+            .log_error("load user data packages")
+    } else {
+        None
+    };
     Some(tabs::account::account_tab(
         config,
         &tabs::account::AccountTabData {
@@ -426,6 +442,7 @@ pub async fn render_account(
             sessions: &s,
             webauthn_credentials: &webauthn_credentials,
             custom_status: custom_status.as_ref(),
+            data_packages: data_packages.as_ref(),
         },
         csrf_token,
         options,

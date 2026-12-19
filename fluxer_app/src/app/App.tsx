@@ -27,7 +27,6 @@ import RuntimeCrash from '@app/features/app/state/RuntimeCrash';
 import {afterBootReveal} from '@app/features/boot_state/BootReveal';
 import BootStateRestore from '@app/features/boot_state/BootStateRestore';
 import {showMyselfTypingHelper} from '@app/features/devtools/utils/ShowMyselfTypingHelper';
-import FavoritesRollout from '@app/features/favorites/state/FavoritesRollout';
 import GatewaySessions from '@app/features/gateway/transport/GatewaySessionPool';
 import {AppI18nProvider} from '@app/features/i18n/components/AppI18nProvider';
 import MemberSidebar from '@app/features/member/state/MemberSidebar';
@@ -41,10 +40,10 @@ import {QUICK_SWITCHER_PORTAL_ID} from '@app/features/search/components/quick_sw
 import {useCustomThemeStyle, useInstanceCustomCss} from '@app/features/theme/hooks/useCustomThemeStyle';
 import {useRemScaleTracking} from '@app/features/theme/hooks/useRemScaleTracking';
 import {useThemeCssVariables} from '@app/features/theme/hooks/useThemeCssVariables';
+import AppFont from '@app/features/theme/state/AppFont';
 import Theme from '@app/features/theme/state/Theme';
 import ThemeLibrary from '@app/features/theme/state/ThemeLibrary';
 import ThemeProfile from '@app/features/theme/state/ThemeProfile';
-import WindowsFont from '@app/features/theme/state/WindowsFont';
 import * as ThemeSettingsCommands from '@app/features/theme_settings/commands/ThemeSettingsCommands';
 import ThemeSettingsState from '@app/features/theme_settings/state/ThemeSettingsState';
 import {canTrustSites} from '@app/features/theme_settings/state/TrustedSites';
@@ -52,6 +51,7 @@ import {SVGMasks} from '@app/features/ui/components/SVGMasks';
 import FocusRingScope from '@app/features/ui/focus_ring/FocusRingScope';
 import {useTextInputContextMenu} from '@app/features/ui/hooks/useTextInputContextMenu';
 import {getActivePortalHost, setActivePortalHost} from '@app/features/ui/overlay/PortalHostContext';
+import MediaViewer from '@app/features/ui/state/MediaViewer';
 import MobileLayout from '@app/features/ui/state/MobileLayout';
 import Modal from '@app/features/ui/state/Modal';
 import Popout from '@app/features/ui/state/Popout';
@@ -124,7 +124,7 @@ export const AppWrapper = observer(({children}: AppWrapperProps) => {
 	}, []);
 	const ringsContainerRef = useRef<HTMLDivElement>(null);
 	useTextInputContextMenu();
-	useInertBackground(ringsContainerRef, hasBlockingModal || topPopoutRequiresBackdrop);
+	useInertBackground(ringsContainerRef, hasBlockingModal || topPopoutRequiresBackdrop || MediaViewer.isOpen);
 	useEffect(() => {
 		showMyselfTypingHelper.start();
 		return () => showMyselfTypingHelper.stop();
@@ -199,8 +199,7 @@ export const AppWrapper = observer(({children}: AppWrapperProps) => {
 	useDocumentClassToggle('reduced-motion', reducedMotion);
 	useDocumentClassToggle('mobile-layout', MobileLayout.platformMobileDetected || MobileLayout.enabled);
 	useDocumentClassToggle(UNFOCUSED_FULLY_INTERACTIVE_CLASS, stayInteractiveWhenUnfocused);
-	useDocumentClassToggle('windows-fluxer-sans', WindowsFont.useFluxerSans);
-	useDocumentClassToggle('favorites-enabled', FavoritesRollout.enabled);
+	useDocumentClassToggle('system-font', AppFont.usesSystemFont);
 	useDesktopAllowTransparency(isNative);
 	useWindowEventListeners();
 	useRemScaleTracking();

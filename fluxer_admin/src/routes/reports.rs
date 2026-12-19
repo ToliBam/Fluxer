@@ -6,7 +6,7 @@ use crate::{
         client::{AdminApiClient, ApiError, ApiResultExt},
         generated::types::{UpdateReportRequestOutcome, UpdateReportRequestResolution},
         reports::SearchReportsParams,
-        types::ReportEntry,
+        types::{ReportEntry, SearchReportsResponse},
     },
     config::AdminConfig,
     middleware::{
@@ -15,11 +15,13 @@ use crate::{
         flash::{self, FlashData},
         htmx,
     },
-    routes::auth::extract_cookie,
+    routes::{auth::extract_cookie, report_queue},
     session::cookie_name,
     state::AppState,
     templates,
-    templates::pages::reports_list::ReportsView,
+    templates::{
+        components::report_category::report_queue_next_href, pages::reports_list::ReportsView,
+    },
     utils::{
         forms::clean_string, plural::count_noun, snowflake::is_snowflake,
         timestamps::format_admin_timestamp,
@@ -33,6 +35,7 @@ use axum::{
     routing::get,
 };
 use serde::Deserialize;
+use std::sync::Arc;
 
 const MAX_REPORT_OFFSET: u64 = 10_000;
 const MAX_REPORT_GROUP_OFFSET: u64 = 1_000;
@@ -60,6 +63,7 @@ struct ReportsQuery {
     view: Option<String>,
     target: Option<String>,
     after: Option<i64>,
+    queue: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -108,6 +112,13 @@ struct ResolveForm {
     notify_reporter: Option<String>,
     #[serde(default)]
     notify_reporter_present: Option<String>,
+    #[serde(default)]
+    queue: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ReportDetailQuery {
+    queue: Option<String>,
 }
 
 pub fn router() -> Router<AppState> {
@@ -143,22 +154,24 @@ async fn reports_list(
     headers: HeaderMap,
     auth: axum::Extension<AuthContext>,
     Query(query): Query<ReportsQuery>,
+    request: Request,
 ) -> Response {
+    let csrf_token = csrf::get_csrf_token(&request);
     let chosen_view = query.view.as_deref().and_then(ReportsView::parse);
     let view = chosen_view
-        .or_else(|| {
-            extract_cookie(
-                &headers,
-                REPORTS_VIEW_COOKIE,
-                state.config().secure_cookies(),
-            )
-            .as_deref()
-            .and_then(ReportsView::parse)
-        })
-        .unwrap_or(ReportsView::Grouped);
+        .unwrap_or_else(|| saved_reports_view(&headers, state.config().secure_cookies()));
+    let skipped = report_queue::queue_skip_topics(&headers, state.config().secure_cookies());
+    let queue = acl::has_permission(auth.0.acls(), acl::REPORT_RESOLVE).then_some(
+        templates::pages::reports_list::ReportQueueCard {
+            skipped: &skipped,
+            csrf_token: &csrf_token,
+            view: chosen_view
+                .unwrap_or_else(|| saved_queue_view(&headers, state.config().secure_cookies())),
+        },
+    );
     let mut response = match view {
-        ReportsView::Grouped => report_groups_list(&state, &auth.0, &query).await,
-        ReportsView::Flat => flat_reports_list(&state, &auth.0, &query, None).await,
+        ReportsView::Grouped => report_groups_list(&state, &auth.0, &query, queue).await,
+        ReportsView::Flat => flat_reports_list(&state, &auth.0, &query, None, queue).await,
     };
     if let Some(view) = chosen_view {
         remember_reports_view(&mut response, view, state.config().secure_cookies());
@@ -168,7 +181,21 @@ async fn reports_list(
 
 const REPORTS_VIEW_COOKIE: &str = "admin_reports_view";
 
-fn remember_reports_view(response: &mut Response, view: ReportsView, secure: bool) {
+pub(crate) fn saved_reports_view(headers: &HeaderMap, secure: bool) -> ReportsView {
+    extract_cookie(headers, REPORTS_VIEW_COOKIE, secure)
+        .as_deref()
+        .and_then(ReportsView::parse)
+        .unwrap_or(ReportsView::Grouped)
+}
+
+pub(crate) fn saved_queue_view(headers: &HeaderMap, secure: bool) -> ReportsView {
+    extract_cookie(headers, REPORTS_VIEW_COOKIE, secure)
+        .as_deref()
+        .and_then(ReportsView::parse)
+        .unwrap_or(ReportsView::Flat)
+}
+
+pub(crate) fn remember_reports_view(response: &mut Response, view: ReportsView, secure: bool) {
     let secure_flag = if secure { "; Secure" } else { "" };
     let cookie = format!(
         "{}={}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000{secure_flag}",
@@ -212,6 +239,7 @@ fn report_filters<'a>(
     reason: Option<&'a str>,
     status: &'a str,
     view: ReportsView,
+    queue: Option<templates::pages::reports_list::ReportQueueCard<'a>>,
 ) -> templates::pages::reports_list::ReportFilters<'a> {
     let default_sort = match view {
         ReportsView::Grouped => "reportedAt_asc",
@@ -233,6 +261,7 @@ fn report_filters<'a>(
         sort: query.sort.as_deref().unwrap_or(default_sort),
         view,
         notice: None,
+        queue,
     }
 }
 
@@ -241,6 +270,7 @@ async fn flat_reports_list(
     auth: &AuthContext,
     query: &ReportsQuery,
     notice: Option<&str>,
+    queue: Option<templates::pages::reports_list::ReportQueueCard<'_>>,
 ) -> Response {
     let config = state.config();
     let page = query.page.unwrap_or(0);
@@ -282,6 +312,7 @@ async fn flat_reports_list(
                 reason.as_deref(),
                 status,
                 ReportsView::Flat,
+                queue,
             )
         },
         reasons.as_deref(),
@@ -295,6 +326,7 @@ async fn report_groups_list(
     state: &AppState,
     auth: &AuthContext,
     query: &ReportsQuery,
+    queue: Option<templates::pages::reports_list::ReportQueueCard<'_>>,
 ) -> Response {
     let config = state.config();
     let page = query.page.unwrap_or(0);
@@ -332,7 +364,7 @@ async fn report_groups_list(
             "Grouping is not ready yet because {} still need a search index refresh. Showing the flat list until then.",
             count_noun(ungrouped, "report", "reports")
         );
-        return flat_reports_list(state, auth, query, Some(&notice)).await;
+        return flat_reports_list(state, auth, query, Some(&notice), queue).await;
     }
     let markup = templates::pages::report_groups::report_groups_page(
         config,
@@ -344,6 +376,7 @@ async fn report_groups_list(
             reason.as_deref(),
             status,
             ReportsView::Grouped,
+            queue,
         ),
         reasons.as_deref(),
         page,
@@ -352,7 +385,7 @@ async fn report_groups_list(
     Html(markup.into_string()).into_response()
 }
 
-fn valid_target_key(value: &str) -> Option<&str> {
+pub(crate) fn valid_target_key(value: &str) -> Option<&str> {
     let (kind, id) = value.trim().split_once(':')?;
     let known = matches!(kind, "user" | "webhook" | "guild" | "message" | "report");
     (known && is_snowflake(id)).then_some(value.trim())
@@ -368,6 +401,7 @@ fn group_status_filter(query: &ReportsQuery) -> &str {
 
 async fn report_group(
     State(state): State<AppState>,
+    headers: HeaderMap,
     auth: axum::Extension<AuthContext>,
     Query(query): Query<ReportsQuery>,
     request: Request,
@@ -378,27 +412,57 @@ async fn report_group(
     };
     let csrf_token = csrf::get_csrf_token(&request);
     let loaded_at = time::OffsetDateTime::now_utc();
-    let page = query.page.unwrap_or(0);
+    let in_queue = query.queue.as_deref() == Some("1");
+    let page = if in_queue { 0 } else { query.page.unwrap_or(0) };
     let offset = u64::from(page) * u64::from(MAX_GROUP_REPORTS);
     let search_query = query.q.as_deref().and_then(clean_string);
     let reason = query.reason.as_deref().and_then(clean_string);
     let status = group_status_filter(&query);
-    let client = AdminApiClient::new(state.http_client(), config, &auth.0.session);
-    let params = SearchReportsParams {
-        target_key: Some(target_key),
-        sort_by: Some("reportedAt"),
-        sort_order: Some("asc"),
-        limit: MAX_GROUP_REPORTS,
-        offset,
-        ..report_search_params(&query, search_query.as_deref(), reason.as_deref(), status)
+    let client = Arc::new(AdminApiClient::new(
+        state.http_client(),
+        config,
+        &auth.0.session,
+    ));
+    let reports = if in_queue {
+        let Some(me) = auth.0.admin_user.as_ref().map(|admin| admin.id.as_str()) else {
+            return reports_error_page(config, &auth.0, "Sign in again to use the report queue.");
+        };
+        let skipped = report_queue::queue_skip_topics(&headers, config.secure_cookies());
+        report_queue::claim_group(&client, target_key, &skipped, me)
+            .await
+            .log_error("claim report group for queue")
+            .map(|reports| SearchReportsResponse {
+                total: reports.len() as u64,
+                offset: 0,
+                limit: u64::from(MAX_GROUP_REPORTS),
+                reports,
+            })
+    } else {
+        let params = SearchReportsParams {
+            target_key: Some(target_key),
+            sort_by: Some("reportedAt"),
+            sort_order: Some("asc"),
+            limit: MAX_GROUP_REPORTS,
+            offset,
+            ..report_search_params(&query, search_query.as_deref(), reason.as_deref(), status)
+        };
+        client
+            .search_reports(&params)
+            .await
+            .log_error("load report group")
     };
-    let Some(reports) = client
-        .search_reports(&params)
-        .await
-        .log_error("load report group")
-    else {
+    let Some(reports) = reports else {
         return reports_error_page(config, &auth.0, "Failed to load the reports in this group.");
     };
+    if in_queue && reports.reports.is_empty() {
+        let next = report_queue_next_href(&config.base_path);
+        return match request.extensions().get::<FlashData>() {
+            Some(flash) => {
+                flash::redirect_with_flash(&next, flash.clone(), config.secure_cookies())
+            }
+            None => Redirect::to(&next).into_response(),
+        };
+    }
     let mut message_reports = Vec::new();
     for report_id in first_report_per_message(&reports.reports)
         .into_iter()
@@ -412,12 +476,27 @@ async fn report_group(
             message_reports.push(report);
         }
     }
+    let profile_report = match target_key.split_once(':').map(|(kind, _)| kind) {
+        Some("user" | "guild") => match reports.reports.last() {
+            Some(newest) => client
+                .get_report(&newest.report_id)
+                .await
+                .log_error("load newest report in group"),
+            None => None,
+        },
+        _ => None,
+    };
+    let live = match profile_report.as_ref() {
+        Some(report) => load_live_profile(&client, &auth.0, report).await,
+        None => templates::pages::report_detail::LiveProfile::default(),
+    };
     let filters = report_filters(
         &query,
         search_query.as_deref(),
         reason.as_deref(),
         status,
         ReportsView::Grouped,
+        None,
     );
     let markup = templates::pages::report_group::report_group_page(
         config,
@@ -432,6 +511,8 @@ async fn report_group(
             loaded_at: loaded_at.unix_timestamp(),
             after: query.after,
             csrf_token: &csrf_token,
+            in_queue,
+            profile: profile_report.as_ref().map(|report| (report, &live)),
         },
     );
     Html(markup.into_string()).into_response()
@@ -468,6 +549,7 @@ async fn report_group_resolve(
     let config = state.config();
     let base = &config.base_path;
     let queue = format!("{base}/reports");
+    let skipped = report_queue::queue_skip_topics(request.headers(), config.secure_cookies());
     let navigates = htmx::is_htmx_request(request.headers())
         && htmx::targets(request.headers(), "flash-container");
     let go = |url: &str, flash: FlashData| {
@@ -559,8 +641,18 @@ async fn report_group_resolve(
         .and_then(|(_, rest)| rest.split('&').next())
         .and_then(|value| urlencoding::decode(value).ok())
         .map(|value| value.into_owned());
-    let still_open = match target_key.as_deref() {
-        Some(target_key) => client
+    let in_queue = form.resolve.queue.as_deref() == Some("1");
+    let me = auth.0.admin_user.as_ref().map(|admin| admin.id.as_str());
+    let still_open = match (target_key.as_deref(), me) {
+        (Some(target_key), Some(me)) if in_queue => {
+            report_queue::pending_group_reports(&client, target_key)
+                .await
+                .log_error("count open reports in queue group")
+                .map_or(0, |reports| {
+                    report_queue::group_reports_open_to(reports, &skipped, me).len() as u64
+                })
+        }
+        (Some(target_key), _) => client
             .search_reports(&SearchReportsParams {
                 target_key: Some(target_key),
                 status: Some(0),
@@ -570,13 +662,19 @@ async fn report_group_resolve(
             .await
             .log_error("count open reports in group")
             .map_or(0, |reports| reports.total),
-        None => 0,
+        (None, _) => 0,
     };
+    if in_queue && still_open == 0 && failed == 0 {
+        summary.push_str(" Opening the next user or community.");
+    }
     let flash = if failed > 0 {
         FlashData::error(summary)
     } else {
         FlashData::success(summary)
     };
+    if in_queue && still_open == 0 {
+        return go(&report_queue_next_href(base), flash);
+    }
     if still_open == 0 {
         return go(&queue, flash);
     }
@@ -702,6 +800,7 @@ async fn report_detail(
     headers: HeaderMap,
     auth: axum::Extension<AuthContext>,
     Path(report_id): Path<String>,
+    Query(query): Query<ReportDetailQuery>,
     request: Request,
 ) -> Response {
     let config = state.config();
@@ -712,8 +811,16 @@ async fn report_detail(
         .get_report(&report_id)
         .await
         .log_error("load report detail");
+    let in_queue = query.queue.as_deref() == Some("1");
     match report {
-        Some(report) => {
+        Some(mut report) => {
+            if in_queue && report.status == 0 {
+                report.review_claim = client
+                    .claim_report_review(&report_id)
+                    .await
+                    .log_error("claim report review")
+                    .or(report.review_claim);
+            }
             let note_author_ids = note_author_ids(&report);
             let (live, note_authors) =
                 tokio::join!(load_live_profile(&client, &auth.0, &report), async {
@@ -730,7 +837,10 @@ async fn report_detail(
                 &live,
                 &note_authors,
                 &csrf_token,
-                is_detail_fragment,
+                templates::pages::report_detail::ReportDetailView {
+                    is_htmx: is_detail_fragment,
+                    in_queue,
+                },
             );
             Html(markup.into_string()).into_response()
         }
@@ -841,7 +951,9 @@ async fn report_resolve(
 ) -> Response {
     let config = state.config();
     let base = &config.base_path;
-    let back = format!("{base}/reports/{report_id}");
+    let navigates = htmx::is_htmx_request(request.headers())
+        && htmx::targets(request.headers(), "flash-container");
+    let mut back = format!("{base}/reports/{report_id}");
     let form: ResolveForm = match Form::from_request(request, &state).await {
         Ok(Form(f)) => f,
         Err(error) => {
@@ -849,6 +961,10 @@ async fn report_resolve(
             return flash::redirect_error(config, &back, "Invalid form data");
         }
     };
+    let in_queue = form.queue.as_deref() == Some("1");
+    if in_queue {
+        back.push_str("?queue=1");
+    }
     let choice = match resolve_choice(&form) {
         Ok(choice) => choice,
         Err(message) => return flash::redirect_error(config, &back, message),
@@ -866,6 +982,18 @@ async fn report_resolve(
         )
         .await
     {
+        Ok(_) if in_queue => {
+            let next = report_queue_next_href(base);
+            let flash = FlashData::success(format!(
+                "Report resolved: {}. Opening the next report.",
+                choice.label
+            ));
+            return if navigates {
+                htmx::navigate_with_flash(&next, &flash, config.secure_cookies())
+            } else {
+                flash::redirect_with_flash(&next, flash, config.secure_cookies())
+            };
+        }
         Ok(_) => FlashData::success(format!("Report resolved: {}", choice.label)),
         Err(error) => {
             tracing::warn!(%error, report_id, "admin API request failed: resolve report");

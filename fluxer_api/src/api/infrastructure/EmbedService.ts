@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import {ownMediaFacts} from '@app/api/attachment/AttachmentMediaAccess';
 import {isGuardedAttachmentUrl} from '@app/api/attachment/AttachmentPublicUrl';
 import {stripOwnAttachmentSignature} from '@app/api/attachment/AttachmentUrls';
 import type {ChannelID, MessageID} from '@app/api/BrandedTypes';
 import type {RichEmbedMediaWithMetadata} from '@app/api/channel/EmbedTypes';
-import type {MessageEmbed, MessageEmbedChild} from '@app/api/database/types/MessageTypes';
+import type {MessageEmbed, MessageEmbedChild, MessageEmbedMedia} from '@app/api/database/types/MessageTypes';
 import {
 	type IMediaService,
 	type MediaProxyMetadataResponse,
@@ -100,9 +101,31 @@ export class EmbedService {
 		options: UnfurlOptions = {},
 	): Promise<ProcessedUrlEmbeds> {
 		const result = await this.unfurlerService.unfurlWithCachePolicy(url, nsfwMode, options);
-		return {
-			embeds: result.embeds.map((embedData) => new Embed(this.mapResponseEmbed(embedData))),
+		const embeds = await Promise.all(
+			result.embeds.map(async (embedData) => new Embed(await this.withOwnMediaFacts(this.mapResponseEmbed(embedData)))),
+		);
+		return {embeds};
+	}
+
+	private async withOwnMediaFacts(embed: MessageEmbed): Promise<MessageEmbed> {
+		if (embed.type !== 'image' && embed.type !== 'video') return embed;
+		const media = embed.video ?? embed.thumbnail;
+		if (!media?.url) return embed;
+		const facts = await ownMediaFacts(media.url).catch((error: unknown) => {
+			Logger.warn({error, url: media.url}, 'Failed to read the facts of an own media link');
+			return null;
+		});
+		if (facts === null) return embed;
+		const describe = (item: MessageEmbedMedia | null): MessageEmbedMedia | null =>
+			item && facts.description && !item.description ? {...item, description: facts.description} : item;
+		const described: MessageEmbed = {
+			...embed,
+			image: describe(embed.image),
+			thumbnail: describe(embed.thumbnail),
+			video: describe(embed.video),
 		};
+		if (embed.type !== 'video' || !facts.animated) return described;
+		return {...described, type: 'gifv', thumbnail: described.thumbnail ?? described.video};
 	}
 
 	private async getInitialUrlEmbeds(

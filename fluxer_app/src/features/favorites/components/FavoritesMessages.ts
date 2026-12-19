@@ -4,17 +4,23 @@ import type {FavoriteKindFilter, FavoriteSort} from '@app/features/favorites/sta
 import type {MessageDescriptor} from '@lingui/core';
 import {msg} from '@lingui/core/macro';
 
-export const ADD_FROM_LINK_DESCRIPTOR = msg({
-	message: 'Add from link',
-	comment: 'Menu item, button and dialog title for adding a web link to Favorites.',
+export const ADD_FROM_LINKS_DESCRIPTOR = msg({
+	message: 'Add from links',
+	comment:
+		'Menu item, button and dialog title for adding web links to Favorites. People can paste one link or many at once.',
 });
-export const UPLOAD_FILE_DESCRIPTOR = msg({
-	message: 'Upload file',
-	comment: 'Menu item and button that adds images, GIFs, videos or audio files from this device to Favorites.',
+export const UPLOAD_FILES_DESCRIPTOR = msg({
+	message: 'Upload files',
+	comment:
+		'Menu item and button that adds one or more images, GIFs, videos or audio files from this device to Favorites.',
 });
 export const DROP_TO_ADD_DESCRIPTOR = msg({
 	message: 'Drop files to add them to Favorites',
 	comment: 'Shown over Favorites while someone drags files from their device over it.',
+});
+export const DROP_LINKS_TO_ADD_DESCRIPTOR = msg({
+	message: 'Drop links to add them to Favorites',
+	comment: 'Shown over Favorites while someone drags links or text with links in it over it.',
 });
 export const OPEN_FAVORITE_PREVIEW_DESCRIPTOR = msg({
 	message: 'Open {title}',
@@ -135,6 +141,21 @@ export const TAGS_PLACEHOLDER_DESCRIPTOR = msg({
 	comment: 'Placeholder of the tags field of a favorite. Tags are typed as one line with commas between them.',
 });
 export const SORT_BY_DESCRIPTOR = msg({message: 'Sort by', comment: 'Menu that changes the order of favorites.'});
+export const SHOW_PROVIDER_GIFS_DESCRIPTOR = msg({
+	message: 'Show {gifProviderName} GIFs',
+	comment:
+		'Checkbox menu item and button in the Favorites picker. When off, favorite GIFs from the GIF provider are hidden from the picker. Preserve {gifProviderName}; it is inserted by code.',
+});
+export const PROVIDER_GIFS_HIDDEN_DESCRIPTOR = msg({
+	message: '{gifProviderName} GIFs are hidden',
+	comment:
+		'Empty-state title in the Favorites picker when every favorite is a GIF from the GIF provider and those are hidden. Preserve {gifProviderName}; it is inserted by code.',
+});
+export const EVERY_FAVORITE_IS_PROVIDER_GIF_DESCRIPTOR = msg({
+	message: 'All your favorites are {gifProviderName} GIFs.',
+	comment:
+		'Empty-state text in the Favorites picker when every favorite is a GIF from the GIF provider and those are hidden. Preserve {gifProviderName}; it is inserted by code.',
+});
 export const TYPE_DESCRIPTOR = msg({
 	message: 'Type',
 	comment: 'Menu that filters favorites by type, such as only GIFs. Used on phones.',

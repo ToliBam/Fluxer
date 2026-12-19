@@ -10,9 +10,9 @@ import {
 	useReactionMenuImagePreload,
 } from '@app/features/channel/components/QuickReactionsRow';
 import type {Channel} from '@app/features/channel/models/Channel';
+import {messageDebugRecordJson} from '@app/features/devtools/components/debug/MessageDebugModal';
 import type {FlatEmoji} from '@app/features/emoji/types/EmojiTypes';
 import {FavoriteToggleMenuItem} from '@app/features/favorites/components/FavoriteItemMenu';
-import FavoritesRollout from '@app/features/favorites/state/FavoritesRollout';
 import {autoFavoriteName} from '@app/features/favorites/utils/FavoriteAutofill';
 import {embedFavoriteTarget} from '@app/features/favorites/utils/FavoriteTargets';
 import {
@@ -39,6 +39,7 @@ import {isApplePlatform as isMacPlatform} from '@app/features/platform/utils/Pla
 import {SubMenu as MenuItemSubmenu, useContextMenuClose} from '@app/features/ui/action_menu/ContextMenu';
 import contextMenuStyles from '@app/features/ui/action_menu/ContextMenu.module.css';
 import {CopyIdIcon, CopyLinkIcon, CopyTextIcon, OpenLinkIcon} from '@app/features/ui/action_menu/ContextMenuIcons';
+import {SelectedIdAdminPanelMenuItems} from '@app/features/ui/action_menu/items/AdminPanelMenuItems';
 import type {MediaMenuHandlers} from '@app/features/ui/action_menu/items/MediaMenuData';
 import {TranslateMenuItems} from '@app/features/ui/action_menu/items/TranslateMenuItems';
 import {WebSearchMenuItems} from '@app/features/ui/action_menu/items/WebSearchMenuItems';
@@ -466,6 +467,29 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = observer(
 		const renderDataMenuItem = useCallback(
 			(menuItem: MenuItemType | undefined, key?: React.Key, labelOverride?: string) => {
 				if (!menuItem) return null;
+				if (menuItem.disabled && menuItem.subtext) {
+					return (
+						<Tooltip
+							key={key ?? menuItem.id ?? menuItem.label}
+							text={menuItem.subtext}
+							maxWidth="xl"
+							data-flx="ui.action-menu.message-context-menu.render-data-menu-item.tooltip"
+						>
+							<div data-flx="ui.action-menu.message-context-menu.render-data-menu-item.div">
+								<MenuItem
+									icon={menuItem.icon}
+									onClick={menuItem.onClick}
+									disabled={true}
+									shortcut={menuItem.shortcut}
+									closeOnSelect={false}
+									data-flx="ui.action-menu.message-context-menu.render-data-menu-item.menu-item.disabled"
+								>
+									{labelOverride ?? menuItem.label}
+								</MenuItem>
+							</div>
+						</Tooltip>
+					);
+				}
 				return (
 					<MenuItem
 						key={key ?? menuItem.id ?? menuItem.label}
@@ -679,7 +703,28 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = observer(
 							{copyMessageIdItem.label}
 						</MenuItem>
 					)}
-					{debugMessageItem && renderDataMenuItem(debugMessageItem, 'debug-message')}
+					{debugMessageItem && (
+						<MenuItem
+							key="debug-message"
+							icon={debugMessageItem.icon}
+							danger={debugMessageItem.danger}
+							disabled={debugMessageItem.disabled}
+							hint={debugMessageItem.hint}
+							shortcut={debugMessageItem.shortcut}
+							closeOnSelect={debugMessageItem.closeOnSelect}
+							onClick={(event) => {
+								if (event.shiftKey) {
+									void TextCopyCommands.copy(i18n, messageDebugRecordJson(message));
+									onClose();
+									return;
+								}
+								debugMessageItem.onClick?.(event);
+							}}
+							data-flx="ui.action-menu.message-context-menu.render-id-group.menu-item.debug-message"
+						>
+							{debugMessageItem.label}
+						</MenuItem>
+					)}
 				</MenuGroup>
 			);
 		};
@@ -735,87 +780,55 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = observer(
 		const renderMediaInlineGroups = () => {
 			if (!inlineMediaItems && !mediaHandlers) return null;
 			const moreActions = renderMoreMediaActionsSubmenu();
-			if (FavoritesRollout.enabled) {
-				return (
-					<MenuGroup data-flx="ui.action-menu.message-context-menu.render-media-inline-groups.media-group">
-						{inlineMediaItems}
-						{mediaHandlers && (
-							<>
-								<MenuItem
-									icon={
-										<CopyLinkIcon size={20} data-flx="ui.action-menu.message-context-menu.media-group.copy-link-icon" />
-									}
-									onClick={() => {
-										void mediaHandlers.handleCopyLink();
-									}}
-									data-flx="ui.action-menu.message-context-menu.media-group.copy-link"
-								>
-									{mediaHandlers.copyLinkLabel}
-								</MenuItem>
-								<MenuItem
-									icon={
-										<OpenLinkIcon size={20} data-flx="ui.action-menu.message-context-menu.media-group.open-link-icon" />
-									}
-									onClick={mediaHandlers.handleOpenLink}
-									data-flx="ui.action-menu.message-context-menu.media-group.open-link"
-								>
-									{mediaHandlers.openLinkLabel}
-								</MenuItem>
-								{moreActions}
-							</>
-						)}
-					</MenuGroup>
-				);
-			}
 			return (
-				<>
-					{inlineMediaItems && (
-						<MenuGroup data-flx="ui.action-menu.message-context-menu.render-media-inline-groups.menu-group">
-							{inlineMediaItems}
-						</MenuGroup>
-					)}
+				<MenuGroup data-flx="ui.action-menu.message-context-menu.render-media-inline-groups.media-group">
+					{inlineMediaItems}
 					{mediaHandlers && (
-						<MenuGroup data-flx="ui.action-menu.message-context-menu.render-media-inline-groups.menu-group--2">
+						<>
 							<MenuItem
+								icon={
+									<CopyLinkIcon size={20} data-flx="ui.action-menu.message-context-menu.media-group.copy-link-icon" />
+								}
 								onClick={() => {
 									void mediaHandlers.handleCopyLink();
 								}}
-								data-flx="ui.action-menu.message-context-menu.render-media-inline-groups.menu-item"
+								data-flx="ui.action-menu.message-context-menu.media-group.copy-link"
 							>
 								{mediaHandlers.copyLinkLabel}
 							</MenuItem>
 							<MenuItem
+								icon={
+									<OpenLinkIcon size={20} data-flx="ui.action-menu.message-context-menu.media-group.open-link-icon" />
+								}
 								onClick={mediaHandlers.handleOpenLink}
-								data-flx="ui.action-menu.message-context-menu.render-media-inline-groups.menu-item.open-link"
+								data-flx="ui.action-menu.message-context-menu.media-group.open-link"
 							>
 								{mediaHandlers.openLinkLabel}
 							</MenuItem>
 							{moreActions}
-						</MenuGroup>
+						</>
 					)}
-				</>
+				</MenuGroup>
 			);
 		};
 		const renderEmbeddedLinkGroup = () => {
 			if (excludeMediaActions || !linkUrl) return null;
 			const linkEmbed = message.embeds.find((embed) => embed.url === linkUrl);
-			const linkTarget = FavoritesRollout.enabled
-				? embedFavoriteTarget({
-						channelId: message.channelId,
-						messageId: message.id,
-						kind: 'link',
-						kindHint: 'link',
-						url: linkUrl,
-						proxyUrl: linkEmbed?.thumbnail?.proxy_url ?? linkEmbed?.image?.proxy_url ?? undefined,
-						...autoFavoriteName(i18n, {
-							kind: 'link',
-							embedTitle: linkEmbed?.title,
-							authorName: message.author?.displayName ?? null,
-						}),
-						isGifv: false,
-						altText: linkEmbed?.description ? linkEmbed.description.slice(0, 500) : null,
-					})
-				: null;
+			const linkTarget = embedFavoriteTarget({
+				channelId: message.channelId,
+				messageId: message.id,
+				kind: 'link',
+				kindHint: 'link',
+				url: linkUrl,
+				proxyUrl: linkEmbed?.thumbnail?.proxy_url ?? linkEmbed?.image?.proxy_url ?? undefined,
+				...autoFavoriteName(i18n, {
+					kind: 'link',
+					embedTitle: linkEmbed?.title,
+					authorName: message.author?.displayName ?? null,
+				}),
+				isGifv: false,
+				altText: linkEmbed?.description ? linkEmbed.description.slice(0, 500) : null,
+			});
 			return (
 				<MenuGroup data-flx="ui.action-menu.message-context-menu.render-embedded-link-group.menu-group">
 					{linkTarget && (
@@ -855,8 +868,8 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = observer(
 		return (
 			<>
 				{!hasSelectionGroup && renderReactionsHeader()}
-				{FavoritesRollout.enabled && renderMediaInlineGroups()}
-				{FavoritesRollout.enabled && inlineStickerOrEmojiItems && (
+				{renderMediaInlineGroups()}
+				{inlineStickerOrEmojiItems && (
 					<>
 						{stickerFavorite && (
 							<MenuGroup data-flx="ui.action-menu.message-context-menu.sticker-favorite-group">
@@ -898,6 +911,13 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = observer(
 						data-flx="ui.action-menu.message-context-menu.web-search-menu-items"
 					/>
 				)}
+				{hasSelectionGroup && (
+					<SelectedIdAdminPanelMenuItems
+						selectionText={selectionText}
+						onClose={onClose}
+						data-flx="ui.action-menu.message-context-menu.selected-id-admin-panel-menu-items"
+					/>
+				)}
 				{translateText && (
 					<TranslateMenuItems
 						selectionText={translateText}
@@ -906,11 +926,9 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = observer(
 					/>
 				)}
 				{renderInteractionGroup()}
-				{!FavoritesRollout.enabled && renderMediaInlineGroups()}
 				{renderEmbeddedLinkGroup()}
 				{renderUtilityGroup()}
 				{renderDangerGroup()}
-				{!FavoritesRollout.enabled && inlineStickerOrEmojiItems}
 				{renderIdGroup()}
 			</>
 		);

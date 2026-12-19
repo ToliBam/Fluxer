@@ -366,6 +366,27 @@ export const UserWriteAdminAuditCases: ReadonlyArray<AdminAuditCoverageCase> = [
 		},
 	},
 	{
+		method: 'DELETE',
+		route: '/admin/users/:user_id/email-bounce',
+		async prepare({harness}) {
+			const target = await createTestAccount(harness);
+			return {
+				request: {path: `/admin/users/${target.userId}/email-bounce`},
+				expected: {
+					action: 'clear_email_bounce',
+					targetType: 'user',
+					targetId: target.userId,
+					metadata: {
+						email: (await loadUser(target)).email!,
+						was_bounced: 'false',
+						bounce_reason: 'null',
+						bounced_at: 'null',
+					},
+				},
+			};
+		},
+	},
+	{
 		method: 'POST',
 		route: '/admin/users/:user_id/verification-email',
 		async prepare({harness}) {
@@ -393,6 +414,22 @@ export const UserWriteAdminAuditCases: ReadonlyArray<AdminAuditCoverageCase> = [
 					targetType: 'user',
 					targetId: target.userId,
 					metadata: {email: (await loadUser(target)).email!},
+				},
+			};
+		},
+	},
+	{
+		method: 'POST',
+		route: '/admin/users/:user_id/data-packages',
+		async prepare({harness}) {
+			const target = await createTestAccount(harness);
+			return {
+				request: {path: `/admin/users/${target.userId}/data-packages`},
+				expected: {
+					action: 'send_data_package',
+					targetType: 'user',
+					targetId: target.userId,
+					metadata: {harvest_id: expect.any(String), email: (await loadUser(target)).email!},
 				},
 			};
 		},

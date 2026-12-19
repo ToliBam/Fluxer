@@ -10,7 +10,11 @@ import {Endpoints} from '@app/features/app/constants/Endpoints';
 import {getActiveInstanceProductName} from '@app/features/app/state/ActiveInstanceProductName';
 import RuntimeConfig from '@app/features/app/state/RuntimeConfig';
 import Authentication from '@app/features/auth/state/Authentication';
-import {canReportMessage} from '@app/features/channel/components/MessageActionUtils';
+import {
+	canReportMessage,
+	getMessageEditBlockText,
+	isMessageEditBlock,
+} from '@app/features/channel/components/MessageActionUtils';
 import ChannelChatReveal from '@app/features/channel/state/ChannelChatReveal';
 import Channels from '@app/features/channel/state/Channels';
 import DeveloperOptions from '@app/features/devtools/state/DeveloperOptions';
@@ -419,7 +423,6 @@ interface SendMessageParams {
 	allowedMentions?: AllowedMentions;
 	messageReference?: MessageReference;
 	flags?: number;
-	favoriteMemeId?: string;
 	stickers?: Array<MessageStickerItem>;
 	poll?: MessageCreatePoll;
 	tts?: boolean;
@@ -704,7 +707,6 @@ async function prepareSendAttachments(
 	const prepared = await MessageQueue.prepareAttachmentsForSend({
 		channelId,
 		nonce: params.nonce,
-		favoriteMemeId: params.favoriteMemeId,
 	});
 	if (!prepared) {
 		return null;
@@ -742,7 +744,6 @@ export async function send(channelId: string, params: SendMessageParams): Promis
 		allowedMentions: params.allowedMentions,
 		messageReference: params.messageReference,
 		flags: params.flags,
-		favoriteMemeId: params.favoriteMemeId,
 		stickers: params.stickers,
 		poll: params.poll,
 		tts: params.tts,
@@ -834,8 +835,14 @@ function showPublishedEditLimitModal(error: unknown): boolean {
 	return true;
 }
 
-function showEditFailureModal(error: unknown): void {
+function showEditFailureModal(error: unknown, channelId: string): void {
 	if (handleAccountLimitedError(error)) {
+		return;
+	}
+	const editBlock = failureCode(error);
+	const channel = Channels.getChannel(channelId);
+	if (isMessageEditBlock(editBlock) && channel) {
+		ToastCommands.error(getMessageEditBlockText(modalI18n, channel, editBlock));
 		return;
 	}
 	if (showPublishedEditLimitModal(error)) {
@@ -903,7 +910,7 @@ export async function edit(
 		return response.body ?? null;
 	} catch (error) {
 		logger.error(`Message edit failed: ${messageId} in channel ${channelId}`, error);
-		showEditFailureModal(error);
+		showEditFailureModal(error, channelId);
 		return null;
 	}
 }
